@@ -68,7 +68,11 @@ export function timeLeft(iso: string, now = Date.now()): { minutes: number; seco
 export const newIdempotencyKey = () => {
   // randomUUID exists only on https and localhost; a phone opening the dev server by its address has neither.
   if (typeof globalThis.crypto.randomUUID === "function") return globalThis.crypto.randomUUID();
-  return Array.from(globalThis.crypto.getRandomValues(new Uint8Array(16)), (b) => b.toString(16).padStart(2, "0")).join("");
+  const bytes = globalThis.crypto.getRandomValues(new Uint8Array(16));
+  bytes[6] = (bytes[6] & 0x0f) | 0x40;
+  bytes[8] = (bytes[8] & 0x3f) | 0x80;
+  const hex = Array.from(bytes, (b) => b.toString(16).padStart(2, "0")).join("");
+  return `${hex.slice(0, 8)}-${hex.slice(8, 12)}-${hex.slice(12, 16)}-${hex.slice(16, 20)}-${hex.slice(20)}`;
 };
 
 /** A ticket code is 64 hex characters. */

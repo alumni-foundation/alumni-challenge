@@ -58,9 +58,9 @@ function Row({ conversation: c, selected }: { conversation: Conversation; select
   );
 }
 
-const ListSkeleton = () => (
-  <div role="status" aria-label="Loading conversations" className="divide-y divide-line overflow-hidden">
-    {[0, 1, 2, 3, 4].map((i) => (
+const ListSkeleton = ({ rows = 5, label = "Loading conversations" }: { rows?: number; label?: string }) => (
+  <div role="status" aria-label={label} className="divide-y divide-line overflow-hidden">
+    {Array.from({ length: rows }, (_, i) => (
       <div key={i} className="flex min-h-[4.5rem] items-center gap-3 px-4 py-3">
         <Skeleton className="size-11 shrink-0 rounded-full!" />
         <div className="flex-1 space-y-2">
@@ -106,13 +106,19 @@ export function ConversationList({ selected }: { selected: string | null }) {
           <Row key={c.id} conversation={c} selected={c.id === selected} />
         ))}
       </ul>
-      {total !== null && items.length < total && (
-        <div className="flex justify-center border-t border-line p-3">
-          <Button variant="ghost" size="sm" loading={loadingMore} onClick={() => void controller.loadMoreConversations()}>
-            Show older conversations
-          </Button>
-        </div>
-      )}
+      {total !== null &&
+        items.length < total &&
+        (loadingMore ? (
+          <div className="border-t border-line">
+            <ListSkeleton rows={2} label="Loading older conversations" />
+          </div>
+        ) : (
+          <div className="flex justify-center border-t border-line p-3">
+            <Button variant="ghost" size="sm" onClick={() => void controller.loadMoreConversations()}>
+              Show older conversations
+            </Button>
+          </div>
+        ))}
     </div>
   );
 }
