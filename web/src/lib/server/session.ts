@@ -4,6 +4,7 @@ import {
   ACCESS_COOKIE,
   REFRESH_COOKIE,
   clearAuthCookies,
+  isSessionRevoked,
   jsonError,
   recentRefresh,
   refreshTokens,
@@ -16,15 +17,6 @@ export type UserCall =
   | { ok: true; upstream: Response; fresh: TokenPair | null }
   /** Nothing to pass on: send this response. */
   | { ok: false; response: NextResponse };
-
-async function isSessionRevoked(res: Response): Promise<boolean> {
-  try {
-    const body = (await res.clone().json()) as { error?: { code?: string } };
-    return body.error?.code === "session_revoked";
-  } catch {
-    return false;
-  }
-}
 
 /**
  * Turns the visitor's cookies into a call to the API made as them: refreshes a missing or rejected
@@ -41,8 +33,11 @@ export async function callAsUser(
   let access = jar.get(ACCESS_COOKIE)?.value;
   if (!refresh) return { ok: false, response: jsonError(401, "unauthorized", "Not signed in.") };
 
-  const expired = (): UserCall => {
-    const response = jsonError(401, "unauthorized", "Your session has expired.");
+  /** The sign-in is over: drop both cookies. `signedOut` tells the browser which note to show. */
+  const over = (signedOut = false): UserCall => {
+    const response = signedOut
+      ? jsonError(401, "session_revoked", "You have been signed out.")
+      : jsonError(401, "unauthorized", "Your session has expired.");
     clearAuthCookies(req, response);
     return { ok: false, response };
   };
@@ -56,23 +51,24 @@ export async function callAsUser(
 
   if (!access) {
     const r = await refreshTokens(refresh, visitor);
-    if (!r.ok) return r.reason === "invalid" ? expired() : unavailable();
+    if (!r.ok) return r.reason === "invalid" ? over(r.signedOut) : unavailable();
     fresh = r.tokens;
     access = fresh.access_token;
   }
 
   let upstream = await call(access);
   if (upstream && upstream.status === 401 && !fresh) {
-    // "session_revoked" means this sign-in was ended. Asking to refresh it would look like a stolen
-    // token to the API, which then signs the person out EVERYWHERE. The one innocent case is a
-    // request that crossed with our own refresh, and that refresh is still remembered.
-    const pending = (await isSessionRevoked(upstream)) ? recentRefresh(refresh) : refreshTokens(refresh, visitor);
-    if (!pending) return expired();
+    // "session_revoked" means this sign-in was ended, so there is nothing to refresh. The one
+    // innocent case is a request that crossed with our own refresh, which is still remembered.
+    const revoked = await isSessionRevoked(upstream);
+    const pending = revoked ? recentRefresh(refresh) : refreshTokens(refresh, visitor);
+    if (!pending) return over(true);
     const r = await pending;
-    if (!r.ok) return r.reason === "invalid" ? expired() : unavailable();
+    if (!r.ok) return r.reason === "invalid" ? over(revoked || r.signedOut) : unavailable();
     fresh = r.tokens;
     upstream = await call(fresh.access_token);
   }
   if (!upstream) return unavailable();
+  if (await isSessionRevoked(upstream)) return over(true);
   return { ok: true, upstream, fresh };
 }

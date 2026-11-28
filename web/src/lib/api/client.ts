@@ -53,11 +53,15 @@ export function safeNext(value: string | null): string | null {
   return value !== null && SAFE_NEXT.test(value) ? value : null;
 }
 
-/** Where an expired session sends the person. A ticket code is a credential, so it is never copied into that address. */
-export function expiredLoginUrl(pathname: string, search: string): string {
+/** Where an ended session sends the person. A ticket code is a credential, so it is never copied into that address. */
+export function expiredLoginUrl(pathname: string, search: string, reason: "expired" | "signed_out" = "expired"): string {
   const here = /^\/tickets\/[0-9a-f]{64}/.test(pathname) ? "/tickets" : pathname + search;
-  return `/login?reason=expired&next=${encodeURIComponent(here)}`;
+  return `/login?reason=${reason}&next=${encodeURIComponent(here)}`;
 }
+
+// Several requests can fail together. Once one has said "signed out", a later plain 401 (sent after
+// the cookies were gone) must not replace that note with "expired".
+let leavingSignedOut = false;
 
 type Sent = { method?: string; body?: unknown; form?: FormData; headers?: Record<string, string>; signal?: AbortSignal };
 
@@ -77,7 +81,12 @@ async function request(path: string, init: Sent): Promise<{ res: Response; data:
   const data = await parse(res);
   if (res.status === 401 && typeof window !== "undefined") {
     // The proxy already tried the refresh token once. A 401 here means the session is over.
-    window.location.assign(expiredLoginUrl(window.location.pathname, window.location.search));
+    const signedOut = toError(res, data).code === "session_revoked";
+    leavingSignedOut ||= signedOut;
+    if (signedOut || !leavingSignedOut) {
+      const reason = signedOut ? "signed_out" : "expired";
+      window.location.assign(expiredLoginUrl(window.location.pathname, window.location.search, reason));
+    }
   }
   if (!res.ok) throw toError(res, data);
   return { res, data };

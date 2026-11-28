@@ -69,11 +69,23 @@ export function isSameOrigin(req: NextRequest): boolean {
 
 export type RefreshResult =
   | { ok: true; tokens: TokenPair }
-  | { ok: false; reason: "invalid" | "unavailable" };
+  /** `signedOut`: the API said this sign-in has been ended, not merely that the token is no good. */
+  | { ok: false; reason: "invalid" | "unavailable"; signedOut?: true };
+
+/** Whether the API's reply is its "this sign-in has been ended" answer. */
+export async function isSessionRevoked(res: Response): Promise<boolean> {
+  if (res.status !== 401) return false;
+  try {
+    const body = (await res.clone().json()) as { error?: { code?: string } };
+    return body.error?.code === "session_revoked";
+  } catch {
+    return false;
+  }
+}
 
 /**
- * Refresh tokens rotate, and the backend treats reuse of an old one as theft and revokes
- * every session. Several parallel requests can all find the access token expired, so all of
+ * Refresh tokens rotate, and the backend treats reuse of an old one as possible theft and
+ * refuses it. Several parallel requests can all find the access token expired, so all of
  * them must share ONE refresh call. Results are kept for 30s so a request that was already
  * in flight with the old cookie gets the same new pair instead of replaying the old token.
  * In-process only: with more than one web instance this needs a shared lock (Redis).
@@ -96,7 +108,8 @@ export function refreshTokens(refreshToken: string, visitor: Record<string, stri
         cache: "no-store",
       });
       if (res.ok) return { ok: true, tokens: (await res.json()) as TokenPair };
-      return { ok: false, reason: res.status >= 500 ? "unavailable" : "invalid" };
+      if (res.status >= 500) return { ok: false, reason: "unavailable" };
+      return { ok: false, reason: "invalid", ...((await isSessionRevoked(res)) ? { signedOut: true as const } : {}) };
     } catch {
       return { ok: false, reason: "unavailable" };
     }
