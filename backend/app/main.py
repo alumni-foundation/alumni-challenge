@@ -85,6 +85,7 @@ from app.modules.events.router import series_router as event_series_router  # no
 from app.modules.files.router import router as files_router  # noqa: E402
 from app.modules.identity.account_router import router as account_router  # noqa: E402
 from app.modules.identity.self_service import router as self_service_router  # noqa: E402
+from app.modules.live.router import router as live_router  # noqa: E402
 from app.modules.memberships.router import router as roles_router  # noqa: E402
 from app.modules.messaging.router import router as messaging_router  # noqa: E402
 from app.modules.moderation.router import router as moderation_router  # noqa: E402
@@ -100,6 +101,8 @@ app.include_router(self_service_router, prefix=settings.api_v1_prefix)
 app.include_router(alumni_router, prefix=settings.api_v1_prefix)
 app.include_router(audit_router, prefix=settings.api_v1_prefix)
 app.include_router(connections_router, prefix=settings.api_v1_prefix)
+# Before the events router: its /events/{event_id} would otherwise take /events/stream.
+app.include_router(live_router, prefix=settings.api_v1_prefix)
 app.include_router(events_router, prefix=settings.api_v1_prefix)
 app.include_router(event_bookings_router, prefix=settings.api_v1_prefix)
 app.include_router(bookings_router, prefix=settings.api_v1_prefix)

@@ -1,12 +1,20 @@
+import uuid
+from dataclasses import dataclass
+
 import jwt
 from fastapi import Depends
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.errors.exceptions import UnauthorizedError
-from app.infrastructure.database.session import get_db_session
+from app.infrastructure.database.session import (
+    SessionFactory,
+    get_db_session,
+    get_session_factory,
+)
 from app.modules.identity.models import User, UserStatus
-from app.modules.identity.security import decode_access_token
+from app.modules.identity.security import access_token_session_id, decode_access_token
+from app.modules.identity.service import session_is_live
 
 _bearer_scheme = HTTPBearer(auto_error=False)
 
@@ -39,6 +47,34 @@ async def get_current_user(
     if credentials is None:
         raise UnauthorizedError("Authentication required.")
     return await _resolve_user(credentials, db)
+
+
+@dataclass(frozen=True)
+class StreamCaller:
+    user_id: uuid.UUID
+    session_id: uuid.UUID
+
+
+async def get_stream_caller(
+    credentials: HTTPAuthorizationCredentials | None = Depends(_bearer_scheme),
+    sessions: SessionFactory = Depends(get_session_factory),
+) -> StreamCaller:
+    """
+    For a response that stays open: the same checks as get_current_user, made on a database
+    session that is closed before the response starts. It also requires the token's session to be
+    live, since that is what is re-checked while the connection lasts.
+    """
+    if credentials is None:
+        raise UnauthorizedError("Authentication required.")
+    async with sessions() as db:
+        user = await _resolve_user(credentials, db)
+        session_id = access_token_session_id(credentials.credentials)
+        if session_id is None:
+            # Issued before tokens named their session: signing in or refreshing fixes it.
+            raise UnauthorizedError("Please refresh your sign-in.")
+        if not await session_is_live(db, user_id=user.id, session_id=session_id):
+            raise UnauthorizedError("This session has ended.", code="session_revoked")
+        return StreamCaller(user.id, session_id)
 
 
 async def get_current_user_optional(

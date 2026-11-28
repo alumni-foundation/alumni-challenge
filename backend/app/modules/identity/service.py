@@ -126,7 +126,7 @@ async def issue_token_pair(
     db.add(session)
     await db.flush()
 
-    access_token = create_access_token(user.id)
+    access_token = create_access_token(user.id, session_id=session.id)
     return access_token, refresh_token
 
 
@@ -166,6 +166,24 @@ async def refresh_token_pair(db: AsyncSession, *, refresh_token: str) -> tuple[s
     return await issue_token_pair(
         db, user=user, device_label=session.device_label, ip_address=session.ip_address
     )
+
+
+async def session_is_live(db: AsyncSession, *, user_id: uuid.UUID, session_id: uuid.UUID) -> bool:
+    """
+    True while the session is this person's, not revoked and not past its lifetime, and the
+    account is active. Always read from the database, never from objects already loaded.
+    """
+    row = (
+        await db.execute(
+            select(Session.revoked_at, Session.created_at, User.status)
+            .join(User, User.id == Session.user_id)
+            .where(Session.id == session_id, Session.user_id == user_id)
+        )
+    ).one_or_none()
+    if row is None or row.revoked_at is not None or row.status != UserStatus.ACTIVE:
+        return False
+    lifetime = timedelta(days=settings.refresh_token_expire_days)
+    return bool(datetime.now(UTC) <= row.created_at + lifetime)
 
 
 async def revoke_session(db: AsyncSession, *, user_id: uuid.UUID, session_id: uuid.UUID) -> None:

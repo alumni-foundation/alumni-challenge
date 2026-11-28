@@ -1,16 +1,6 @@
-import { cookies } from "next/headers";
 import { NextResponse, type NextRequest } from "next/server";
-import {
-  ACCESS_COOKIE,
-  REFRESH_COOKIE,
-  apiBase,
-  clearAuthCookies,
-  isSameOrigin,
-  jsonError,
-  refreshTokens,
-  setAuthCookies,
-  type TokenPair,
-} from "@/lib/server/auth";
+import { apiBase, isSameOrigin, jsonError, setAuthCookies } from "@/lib/server/auth";
+import { callAsUser } from "@/lib/server/session";
 import { visitorHeaders } from "@/lib/server/visitor";
 
 // Login, register, refresh and logout have their own routes. Only these auth paths may pass through.
@@ -27,25 +17,6 @@ async function handler(req: NextRequest, ctx: { params: Promise<{ path: string[]
   if (unsafe && !isSameOrigin(req)) return jsonError(403, "bad_origin", "Cross-site request blocked.");
 
   const visitor = visitorHeaders(req.headers);
-  const jar = await cookies();
-  const refresh = jar.get(REFRESH_COOKIE)?.value;
-  let access = jar.get(ACCESS_COOKIE)?.value;
-  if (!refresh) return jsonError(401, "unauthorized", "Not signed in.");
-
-  const expired = () => {
-    const res = jsonError(401, "unauthorized", "Your session has expired.");
-    clearAuthCookies(req, res);
-    return res;
-  };
-  const unavailable = () => jsonError(503, "unavailable", "The service is unavailable. Try again.");
-
-  let fresh: TokenPair | null = null;
-  if (!access) {
-    const r = await refreshTokens(refresh, visitor);
-    if (!r.ok) return r.reason === "invalid" ? expired() : unavailable();
-    fresh = r.tokens;
-    access = fresh.access_token;
-  }
 
   // Uploads are the one place a body is not JSON. Pass the file through with its multipart boundary.
   const contentType = req.headers.get("content-type") ?? "";
@@ -67,14 +38,9 @@ async function handler(req: NextRequest, ctx: { params: Promise<{ path: string[]
       cache: "no-store",
     }).catch(() => null);
 
-  let upstream = await call(access);
-  if (upstream && upstream.status === 401 && !fresh) {
-    const r = await refreshTokens(refresh, visitor);
-    if (!r.ok) return r.reason === "invalid" ? expired() : unavailable();
-    fresh = r.tokens;
-    upstream = await call(fresh.access_token);
-  }
-  if (!upstream) return unavailable();
+  const result = await callAsUser(req, visitor, call);
+  if (!result.ok) return result.response;
+  const { upstream, fresh } = result;
 
   const text = await upstream.text();
   const headers: Record<string, string> = {
