@@ -5,6 +5,8 @@ Concurrency (one thread per pair, one message per key, ordering) is in
 test_messaging_concurrency.py, which needs real commits.
 """
 
+import base64
+import json
 import logging
 import uuid
 from collections.abc import Iterator
@@ -16,6 +18,8 @@ from httpx import AsyncClient, Response
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.core.http import idempotency
+from app.core.http.idempotency import forget_replies
 from app.core.permissions.roles import Role
 from app.infrastructure.database.session import engine
 from app.infrastructure.redis import get_redis_client
@@ -372,8 +376,85 @@ async def test_a_deleted_account_leaves_a_read_only_thread(
     assert r.status_code in (200, 204), r.text
 
     await _assert_read_only(client, a, thread)
+
+
+async def test_a_deleted_accounts_messages_stay_without_saying_who_it_was(
+    client: AsyncClient, db_session: AsyncSession
+) -> None:
+    a, b, thread = await _thread(client, db_session)
+    profile = await db_session.get(AlumniProfile, b.profile_id)
+    assert profile is not None
+    picture = File(
+        owner_user_id=b.user_id,
+        purpose=FilePurpose.AVATAR,
+        storage_key=f"test/{uuid.uuid4().hex}",
+        mime_type="image/png",
+        size_bytes=1,
+        width=1,
+        height=1,
+    )
+    db_session.add(picture)
+    await db_session.flush()
+    profile.avatar_file_id = picture.id
+    await db_session.flush()
+    theirs = await _sent(client, b, thread, "see you at the reunion")
+
+    r = await client.post(f"{API}/auth/me/delete", json={"password": PASSWORD}, headers=b.headers)
+    assert r.status_code in (200, 204), r.text
+
     [view] = await _list(client, a)
-    assert view["other_full_name"] is None
+    assert view["other_full_name"] == "Deleted account"
+    assert (view["other_profile_id"], view["other_avatar_url"]) == (None, None)
+    assert view["can_send"] is False
+    assert view["last_message"]["body"] == "see you at the reunion"
+    [kept] = (await _messages(client, a, thread)).json()
+    assert (kept["id"], kept["body"]) == (theirs["id"], "see you at the reunion")
+    assert "Brian" not in str(view) + str(kept)
+
+
+# ---------------------------------------------------------------- data export
+
+
+async def _export(client: AsyncClient, who: Member) -> Any:
+    r = await client.get(f"{API}/auth/me/export", headers=who.headers)
+    assert r.status_code == 200, r.text
+    return r.json()["messages_you_sent"]
+
+
+async def test_the_data_export_holds_the_messages_you_sent(
+    client: AsyncClient, db_session: AsyncSession
+) -> None:
+    a, b, thread = await _thread(client, db_session)
+    first = await _sent(client, a, thread, "first")
+    await _sent(client, b, thread, "their words")
+    second = await _sent(client, a, thread, "second")
+    await client.delete(f"{API}/messages/{second['id']}", headers=a.headers)
+    c = await _member(db_session, "Carol Njeri")
+    d = await _member(db_session, "David Kiptoo")
+    others = {}
+    for other in (c, d):
+        await _connect(db_session, a, other)
+        others[other.user_id] = (await _open(client, a, other)).json()["id"]
+        await _sent(client, a, others[other.user_id], "hello")
+    for other, status in ((c, UserStatus.SUSPENDED), (d, UserStatus.DELETED)):
+        user = await db_session.get(User, other.user_id)
+        assert user is not None
+        user.status = status
+    await db_session.flush()
+
+    mine = await _export(client, a)
+
+    assert [(m["conversation_id"], m["to"], m["body"]) for m in mine] == [
+        (thread, "Brian Mwangi", "first"),
+        (thread, "Brian Mwangi", "second"),
+        (others[c.user_id], None, "hello"),
+        (others[d.user_id], "Deleted account", "hello"),
+    ]
+    assert set(mine[0]) == {"conversation_id", "sent_at", "to", "body", "deleted_at"}
+    assert mine[0]["sent_at"][:19] == first["created_at"][:19]
+    assert mine[0]["deleted_at"] is None and mine[1]["deleted_at"] is not None
+    assert "their words" not in str(mine)
+    assert [m["body"] for m in await _export(client, b)] == ["their words"]
 
 
 # ---------------------------------------------------------------- what gets stored
@@ -714,6 +795,53 @@ async def test_deleting_your_own_message_hides_the_text_from_both_sides(
     row = await db_session.get(Message, uuid.UUID(gone["id"]), populate_existing=True)
     assert row is not None and row.deleted_at is not None and row.body == "regret"
     assert [e.type for e in announced].count(events.EventType.MESSAGE_DELETED) == 1
+
+
+async def _redis_replies() -> str:
+    """Every saved reply in Redis, decoded."""
+    redis = get_redis_client()
+    found = []
+    async for key in redis.scan_iter("idempotency:*"):
+        raw = await redis.get(key)
+        if raw is not None and not str(key).endswith(":lock"):
+            found.append(base64.b64decode(json.loads(raw)["body_b64"]).decode())
+    return " ".join(found)
+
+
+async def test_deleting_a_message_removes_its_saved_send_reply_at_once(
+    client: AsyncClient, db_session: AsyncSession
+) -> None:
+    a, _, thread = await _thread(client, db_session)
+    gone = (await _send(client, a, thread, "take this back", "key-gone")).json()
+    await _send(client, a, thread, "leave this", "key-kept")
+    # A retry under a newer sign-in saves a second copy, under another Redis key.
+    # The reply is saved per Authorization header, which changes with every new sign-in token.
+    header = a.headers["Authorization"].replace("Bearer", "bearer")
+    again = Member(a.user_id, a.profile_id, a.name, {"Authorization": header})
+    assert (await _send(client, again, thread, "take this back", "key-gone")).status_code == 201
+    assert (await _redis_replies()).count("take this back") == 2
+
+    r = await client.delete(f"{API}/messages/{gone['id']}", headers=a.headers)
+
+    assert r.status_code == 204, r.text
+    saved = await _redis_replies()
+    assert "take this back" not in saved
+    assert "leave this" in saved
+    retry = await _send(client, a, thread, "take this back", "key-gone")
+    assert (retry.status_code, retry.json()["id"]) == (201, gone["id"])
+    assert retry.json()["body"] == "Message deleted"
+    assert await _count(db_session, Message) == 2
+
+
+async def test_a_reply_saved_after_the_delete_is_removed_too(client: AsyncClient) -> None:
+    """The delete can land between a send's commit and the saving of its reply."""
+    redis = get_redis_client()
+    await forget_replies("message:late")
+    await redis.set("idempotency:late", "text")
+
+    await idempotency._file_under_tag("message:late", "idempotency:late")
+
+    assert await redis.get("idempotency:late") is None
 
 
 async def test_a_message_can_still_be_deleted_in_a_read_only_thread(

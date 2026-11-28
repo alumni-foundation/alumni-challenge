@@ -1,14 +1,19 @@
 import uuid
 
-from fastapi import APIRouter, Depends, Header, Query, Response, status
+from fastapi import APIRouter, Depends, Header, Query, Request, Response, status
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.core.http.idempotency import forget_replies, tag_reply
 from app.infrastructure.database.session import get_db_session
 from app.modules.identity.dependencies import get_current_user
 from app.modules.identity.models import User
 from app.modules.messaging import events, schemas, service
 
 router = APIRouter(tags=["messaging"])
+
+
+def _reply_tag(message_id: uuid.UUID) -> str:
+    return f"message:{message_id}"
 
 
 @router.get("/conversations", response_model=list[schemas.Conversation])
@@ -71,6 +76,7 @@ async def conversation_messages(
 async def send_message(
     conversation_id: uuid.UUID,
     body: schemas.MessageSend,
+    request: Request,
     idempotency_key: str = Header(alias="Idempotency-Key", min_length=1, max_length=255),
     db: AsyncSession = Depends(get_db_session),
     user: User = Depends(get_current_user),
@@ -84,6 +90,8 @@ async def send_message(
     )
     result = service.message_response(message)
     await db.commit()
+    # The saved reply holds the text, so deleting the message has to be able to remove it.
+    tag_reply(request, _reply_tag(message.id))
     if event is not None:
         await events.emit(event)
     return result
@@ -120,6 +128,9 @@ async def delete_message(
     """Your own messages only. It then reads as "Message deleted" for both people."""
     event = await service.delete_message(db, user.id, message_id)
     await db.commit()
+    # Also when it was deleted already, so that repeating the call finishes a clean-up that
+    # failed the first time.
+    await forget_replies(_reply_tag(message_id))
     if event is not None:
         await events.emit(event)
     return Response(status_code=status.HTTP_204_NO_CONTENT)

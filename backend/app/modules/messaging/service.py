@@ -17,8 +17,9 @@ announces.
 import uuid
 from dataclasses import dataclass
 from datetime import datetime, timedelta
+from typing import Any
 
-from sqlalchemy import ColumnElement, func, select, tuple_, update
+from sqlalchemy import ColumnElement, case, func, select, tuple_, update
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -40,6 +41,7 @@ START_LIMIT = 10
 START_WINDOW_SECONDS = 3600
 PREVIEW_LENGTH = 140
 DELETED_TEXT = "Message deleted"
+DELETED_ACCOUNT_NAME = "Deleted account"
 
 
 @dataclass(frozen=True)
@@ -229,6 +231,7 @@ async def _views(
         status = statuses.get(other_id)
         state = _judge(links.get(other_id, []), user_id=user_id, other_status=status)
         # A suspended or deleted account's profile is not shown to other members anywhere.
+        # A deleted one is named as such, so the history still reads as a conversation.
         profile = profiles.get(other_id) if status == UserStatus.ACTIVE else None
         avatar = None
         if (
@@ -243,7 +246,9 @@ async def _views(
                 id=conversation.id,
                 other_user_id=other_id,
                 other_profile_id=profile.id if profile else None,
-                other_full_name=profile.full_name if profile else None,
+                other_full_name=DELETED_ACCOUNT_NAME
+                if status == UserStatus.DELETED
+                else (profile.full_name if profile else None),
                 other_avatar_url=avatar,
                 last_message=schemas.MessagePreview(
                     id=message.id,
@@ -631,3 +636,39 @@ async def get_reported_message(
             account_status=status,
         ),
     )
+
+
+# ------------------------------------------------------------------------------ data export
+
+
+async def export_sent_messages(db: AsyncSession, user_id: uuid.UUID) -> list[dict[str, Any]]:
+    """
+    Every message this person sent, oldest first, with the name of who it went to: "Deleted
+    account" once that account is gone, and none while it is suspended, as in the app. A message
+    they deleted is included, with the time they deleted it, because we still hold it.
+    """
+    other_id = case(
+        (Conversation.user_a_id == user_id, Conversation.user_b_id),
+        else_=Conversation.user_a_id,
+    )
+    rows = (
+        await db.execute(
+            select(Message, User.status, AlumniProfile.full_name)
+            .join(Conversation, Conversation.id == Message.conversation_id)
+            .join(User, User.id == other_id)
+            .outerjoin(AlumniProfile, AlumniProfile.user_id == User.id)
+            .where(Message.sender_id == user_id)
+            .order_by(Message.created_at, Message.id)
+        )
+    ).all()
+    names = {UserStatus.DELETED: DELETED_ACCOUNT_NAME, UserStatus.SUSPENDED: None}
+    return [
+        {
+            "conversation_id": str(m.conversation_id),
+            "sent_at": m.created_at.isoformat(),
+            "to": names.get(status, full_name),
+            "body": m.body,
+            "deleted_at": m.deleted_at.isoformat() if m.deleted_at else None,
+        }
+        for m, status, full_name in rows
+    ]

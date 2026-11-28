@@ -451,8 +451,10 @@ Added 28 Nov 2026: the messaging backend (no stream and no web changes yet).
 - [x] Changes are announced after the commit, ids only (`messaging/events.py`), for the stream to
   subscribe to. Not the outbox: it is drained every 5 seconds, 20 rows at a time, so chat would
   arrive late and queue ahead of emails
-- [ ] Message text is not yet in the data export, and account deletion leaves sent messages in
-  the other person's thread: needs an owner decision before launch
+- [x] Decided 28 Nov 2026 (owner): the data export includes the messages a person sent, with
+  the conversation, time and recipient's name; account deletion keeps them in the other person's
+  thread as from "Deleted account", with no photo or profile link; deleting a message removes its
+  saved send reply from Redis at once (`tests/test_messaging.py`)
 - [ ] Web: connect `/messages`, the chat badge and the Message buttons to the API
 
 ---
