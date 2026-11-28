@@ -3,9 +3,11 @@ import { NextResponse, type NextRequest } from "next/server";
 import {
   ACCESS_COOKIE,
   REFRESH_COOKIE,
+  SIGNED_OUT_COOKIE,
   clearAuthCookies,
   isSessionRevoked,
   jsonError,
+  markSignedOut,
   recentRefresh,
   refreshTokens,
   setAuthCookies,
@@ -31,14 +33,17 @@ export async function callAsUser(
   const jar = await cookies();
   const refresh = jar.get(REFRESH_COOKIE)?.value;
   let access = jar.get(ACCESS_COOKIE)?.value;
-  if (!refresh) return { ok: false, response: jsonError(401, "unauthorized", "Not signed in.") };
+  const signedOutReply = () => jsonError(401, "session_revoked", "You have been signed out.");
+  if (!refresh) {
+    const response = jar.get(SIGNED_OUT_COOKIE) ? signedOutReply() : jsonError(401, "unauthorized", "Not signed in.");
+    return { ok: false, response };
+  }
 
   /** The sign-in is over: drop both cookies. `signedOut` tells the browser which note to show. */
   const over = (signedOut = false): UserCall => {
-    const response = signedOut
-      ? jsonError(401, "session_revoked", "You have been signed out.")
-      : jsonError(401, "unauthorized", "Your session has expired.");
+    const response = signedOut ? signedOutReply() : jsonError(401, "unauthorized", "Your session has expired.");
     clearAuthCookies(req, response);
+    if (signedOut) markSignedOut(req, response);
     return { ok: false, response };
   };
   let fresh: TokenPair | null = null;

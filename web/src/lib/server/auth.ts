@@ -4,6 +4,13 @@ import { visitorHeaders } from "./visitor";
 
 export const ACCESS_COOKIE = "ac_access";
 export const REFRESH_COOKIE = "ac_refresh";
+/**
+ * Left behind for a few minutes when the API ends a sign-in. Whichever request finds that out first
+ * drops the other two cookies, and it may be one the page does not react to (the live stream), so
+ * the requests after it need this to still say "signed out".
+ */
+export const SIGNED_OUT_COOKIE = "ac_signed_out";
+const SIGNED_OUT_MAX_AGE = 60 * 5;
 
 export type TokenPair = { access_token: string; refresh_token: string; token_type: string };
 
@@ -47,6 +54,17 @@ export function setAuthCookies(req: NextRequest, res: NextResponse, tokens: Toke
   const base = { httpOnly: true, secure: isHttps(req), sameSite: "lax" as const, path: "/" };
   res.cookies.set(ACCESS_COOKIE, tokens.access_token, { ...base, maxAge });
   res.cookies.set(REFRESH_COOKIE, tokens.refresh_token, { ...base, maxAge: REFRESH_MAX_AGE });
+  if (req.cookies.has(SIGNED_OUT_COOKIE)) res.cookies.set(SIGNED_OUT_COOKIE, "", { ...base, maxAge: 0 });
+}
+
+export function markSignedOut(req: NextRequest, res: NextResponse): void {
+  res.cookies.set(SIGNED_OUT_COOKIE, "1", {
+    httpOnly: true,
+    secure: isHttps(req),
+    sameSite: "lax",
+    path: "/",
+    maxAge: SIGNED_OUT_MAX_AGE,
+  });
 }
 
 export function clearAuthCookies(req: NextRequest, res: NextResponse): void {

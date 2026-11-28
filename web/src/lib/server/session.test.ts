@@ -1,6 +1,8 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { NextRequest, type NextResponse } from "next/server";
+import { NextRequest, NextResponse } from "next/server";
 import { GET } from "@/app/api/backend/[...path]/route";
+import { GET as stream } from "@/app/api/events/route";
+import { setAuthCookies } from "@/lib/server/auth";
 import { proxy } from "@/proxy";
 
 const jar = new Map<string, string>();
@@ -103,10 +105,34 @@ describe("a sign-in the API says has been ended", () => {
     const cookie = browserCookies(await call());
     const visit = (path: string) => proxy(new NextRequest(`http://web.test${path}`, { headers: { cookie } }));
 
-    expect(cookie).toBe("");
+    expect(cookie).toBe("ac_signed_out=1"); // neither sign-in cookie is left
     // No bounce back from the sign-in page, which would loop; and member pages stay closed.
     expect(visit("/login?reason=signed_out&next=%2Fhome").headers.get("location")).toBeNull();
-    expect(visit("/home").headers.get("location")).toContain("/login?next=%2Fhome");
+    expect(visit("/home").headers.get("location")).toContain("/login?reason=signed_out&next=%2Fhome");
+  });
+
+  it("still says signed out when the live stream was the first to find out", async () => {
+    signIn("access");
+    fetchMock.mockResolvedValue(refused("session_revoked"));
+    const first = await stream(new NextRequest("http://web.test/api/events"));
+    expect(first.cookies.get("ac_signed_out")).toMatchObject({ value: "1", httpOnly: true, maxAge: 300 });
+
+    jar.clear();
+    jar.set("ac_signed_out", "1");
+    const next = await call();
+
+    expect(next.status).toBe(401);
+    expect((await next.json()).error.code).toBe("session_revoked");
+    expect(urls()).toEqual(["events/stream"]); // the second request never reached the API
+  });
+
+  it("drops the signed-out marker at the next sign-in", () => {
+    const req = new NextRequest("http://web.test/api/auth/login", { headers: { cookie: "ac_signed_out=1" } });
+    const res = NextResponse.json({});
+
+    setAuthCookies(req, res, PAIR);
+
+    expect(res.cookies.get("ac_signed_out")).toMatchObject({ value: "", maxAge: 0 });
   });
 
   it("still calls any other refusal an expired session", async () => {
@@ -117,5 +143,6 @@ describe("a sign-in the API says has been ended", () => {
 
     expect((await res.json()).error.code).toBe("unauthorized");
     expect(res.cookies.get("ac_refresh")?.value).toBe("");
+    expect(res.cookies.get("ac_signed_out")).toBeUndefined();
   });
 });
