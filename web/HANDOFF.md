@@ -96,8 +96,8 @@ account menu (My bookings, My tickets), plain public header (Events link).
 
 - **Payment:** `docs/events-api.md` has no payment endpoints yet (slice 5.5). A paid booking shows the hold, the
   amount, and a clearly labelled placeholder "Payment instructions will appear here". Do not invent steps.
-- **No chat/messages button** in the live top bar (no messaging backend). The message icon and the bell exist,
-  with default/hover/pressed/badge states, on `/design-check` only.
+- **Message icon** in the top bar opens `/messages` and has no unread badge yet. Its default/hover/pressed/badge states
+  are on `/design-check`.
 - **Bell** shows connection requests waiting for me, through `useNotifications()` which returns a normalised list;
   when a notifications API exists only that hook's source changes. Accept/Decline work in the panel.
 - **Who's going and Connect on events** are not built (backend slice 5.3). Participants are sent with `listed: true`
@@ -197,8 +197,7 @@ The reference images the user gave are in the same parent folder (`landing page.
 - **/admin/users** (platform admin): `GET /users?q=&status=&limit=&offset=` with Suspend/Reactivate through `ReasonDialog`. **Remove** on email
   domains calls `DELETE /organizations/{id}/email-domains/{domain_id}`. Neither is in `schema.d.ts` yet: `UserListItem` is written by hand in
   `lib/api/types.ts` (TODO: regenerate). A 405 or bare 404 shows the notice or switches the button off (`isMissingEndpoint`).
-- **Messaging is layout only**: chat icon in the top bar, `/messages`, and a Message button for connected people on profiles and directory cards.
-  Shapes the backend would need: `MESSAGING_API_WISHLIST.md`.
+- **Messaging**: `/messages` is live (section 11). The Message button on profiles and directory cards is not wired up yet.
 - **No event editor**: "Create event" on the school and partner overview is shown disabled ("Coming soon"). The report API takes only a status, so a dismissal cannot carry a note.
 
 ## 10. Real logo and brand colours
@@ -209,3 +208,17 @@ The reference images the user gave are in the same parent folder (`landing page.
   set `NEXT_PUBLIC_SITE_URL` so share links are absolute.
 - **Colours**: `--brand` is the logo blue `#0173a8` (white text 5.2:1), `--brand-ink` is the blue for text, `--brand-light` is for glows only.
   Red is now `--danger*` and is only for errors and destructive actions. Yellow `#fece01` is `--gold-fill` (fills, with ink text). The sidebar `--side` is a navy.
+
+## 11. Messages and live updates
+
+- **State** lives in `src/lib/messaging/`, not in React Query: `state.ts` (pure merging rules), `controller.ts` (loading, sending,
+  retry, read state), `connection.ts` (the one `EventSource` and its backoff), `react.tsx` (provider and hooks). The provider is in
+  `app/providers.tsx`; `AppShell` starts the connection for the signed-in person and both sign-out buttons close it.
+- **Sending**: one `Idempotency-Key` per message, kept with it until the server confirms it. Unsent messages and drafts are kept in
+  `sessionStorage` for the tab and removed at sign-out.
+- **For the badge**: `useUnreadMessages()` already holds the total from the live connection.
+- **API gaps**: there is no `GET /conversations/{id}` (a thread opened by its address is looked for in the paged list); no reason
+  for `can_send: false` and no deleted flag on a message (both are inferred); no `Retry-After` on 429; and your own other tabs get
+  no `message.created` for what you send, so they catch up at the next reconnect or reload.
+- **Component tests** are `*.test.tsx` with `// @vitest-environment jsdom` on the first line. `bun.lock` was not updated.
+

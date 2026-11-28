@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { ApiError } from "./api/client";
 import { bookingProblem } from "./booking-problem";
 import { bookingChip, isActiveBooking, isTicketCode, newIdempotencyKey, priceText, rangeText, seatsText, ticketChip, timeLeft, whenText } from "./events";
@@ -51,6 +51,12 @@ describe("idempotency keys and ticket codes", () => {
   it("makes a new key each time", () => {
     expect(newIdempotencyKey()).not.toBe(newIdempotencyKey());
     expect(newIdempotencyKey().length).toBeGreaterThan(20);
+  });
+  it("is a UUID even where randomUUID is missing, as on a page opened over plain http", () => {
+    const { getRandomValues } = globalThis.crypto;
+    vi.stubGlobal("crypto", { getRandomValues: getRandomValues.bind(globalThis.crypto) });
+    expect(newIdempotencyKey()).toMatch(/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/);
+    vi.unstubAllGlobals();
   });
   it("accepts only 64 lowercase hex characters", () => {
     expect(isTicketCode("a".repeat(64))).toBe(true);

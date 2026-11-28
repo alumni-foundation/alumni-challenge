@@ -2,6 +2,9 @@ import type { components } from "./schema";
 
 type S = components["schemas"];
 export type User = S["UserResponse"];
+export type Conversation = S["Conversation"];
+export type Message = S["Message"];
+export type UnreadCount = S["UnreadCount"];
 export type Membership = S["MembershipResponse"];
 export type Profile = S["AlumniProfileResponse"];
 export type ProfileSummary = S["AlumniProfileSummary"];

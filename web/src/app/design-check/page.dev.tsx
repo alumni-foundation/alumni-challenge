@@ -19,11 +19,11 @@ const TONES: Icon3DTone[] = ["ember", "gold", "moss", "sky", "ink", "paper"];
 const SIZES: Icon3DSize[] = ["sm", "md", "lg"];
 const GLYPHS = [Search, HeartHandshake, Trophy, ShieldCheck, Compass];
 
-/** The top-bar icon buttons, each in every state, so the look is settled before the message feature exists. */
+/** The top-bar icon buttons, each in every state. */
 function TopBarIcons() {
   const ICONS = [
     { name: "Notifications (bell)", icon: Bell },
-    { name: "Messages (not built yet)", icon: MessageCircle },
+    { name: "Messages", icon: MessageCircle },
   ];
   const states: { label: string; hover?: boolean; pressed?: boolean; count?: number; dot?: boolean }[] = [
     { label: "Default" },
@@ -36,7 +36,7 @@ function TopBarIcons() {
   return (
     <section className="space-y-4">
       <h3 className="text-heading">Top-bar icon buttons</h3>
-      <p className="text-small text-ink">The bell is live. The message button is shown here only: there is no messaging backend yet, so it is not in the app.</p>
+      <p className="text-small text-ink">Both are in the app. The message button has no unread count yet.</p>
       {ICONS.map(({ name, icon }) => (
         <div key={name} className="space-y-2">
           <p className="text-small font-semibold">{name}</p>

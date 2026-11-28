@@ -59,7 +59,7 @@ export function expiredLoginUrl(pathname: string, search: string): string {
   return `/login?reason=expired&next=${encodeURIComponent(here)}`;
 }
 
-type Sent = { method?: string; body?: unknown; form?: FormData; headers?: Record<string, string> };
+type Sent = { method?: string; body?: unknown; form?: FormData; headers?: Record<string, string>; signal?: AbortSignal };
 
 async function request(path: string, init: Sent): Promise<{ res: Response; data: unknown }> {
   let res: Response;
@@ -69,6 +69,7 @@ async function request(path: string, init: Sent): Promise<{ res: Response; data:
       // A FormData body sets its own content type (with the multipart boundary).
       headers: init.body !== undefined || init.headers ? { ...(init.body !== undefined ? { "content-type": "application/json" } : {}), ...init.headers } : undefined,
       body: init.form ?? (init.body !== undefined ? JSON.stringify(init.body) : undefined),
+      signal: init.signal,
     });
   } catch {
     throw new ApiError(0, "network", "Can't reach the server. Check your connection.");
@@ -83,7 +84,7 @@ async function request(path: string, init: Sent): Promise<{ res: Response; data:
 }
 
 /** Calls the backend through the same-origin proxy. Tokens never reach browser JavaScript. */
-export async function api<T>(path: string, init: { method?: string; body?: unknown; headers?: Record<string, string> } = {}): Promise<T> {
+export async function api<T>(path: string, init: Omit<Sent, "form"> = {}): Promise<T> {
   return (await request(path, init)).data as T;
 }
 

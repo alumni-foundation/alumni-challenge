@@ -6,7 +6,7 @@ import { usePathname } from "next/navigation";
 import { Icon3D } from "@/components/ui/icon3d";
 import { cn } from "@/lib/utils";
 
-/** The chat icon in the top bar, next to the bell. Messaging is not built yet: the page it opens says so. */
+/** The chat icon in the top bar, next to the bell. It has no unread badge yet. */
 export function MessagesLink({ className }: { className?: string }) {
   const active = usePathname().startsWith("/messages");
   return (
