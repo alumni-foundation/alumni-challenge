@@ -9,11 +9,16 @@ is untouched — this never forces the header on any caller.
 Same-key requests that arrive while the first is still being handled
 get 409, not a second execution — the pattern payments (Phase 6) will
 depend on for "duplicate callback can't create a duplicate payment".
+
+A route whose reply holds text that its owner can later delete tags the reply
+(`tag_reply`), so that `forget_replies` can remove the saved copy at once.
 """
 
 import base64
 import hashlib
 import json
+from collections.abc import Awaitable
+from typing import cast
 
 from starlette.middleware.base import BaseHTTPMiddleware, RequestResponseEndpoint
 from starlette.requests import Request
@@ -49,6 +54,38 @@ def cache_key(method: str, path: str, scope: str, idempotency_key: str) -> str:
 def _cache_key(request: Request, idempotency_key: str) -> str:
     scope = caller_scope(request.headers.get("Authorization"), client_ip(request))
     return cache_key(request.method, request.url.path, scope, idempotency_key)
+
+
+def tag_reply(request: Request, tag: str) -> None:
+    """Marks this request's saved reply, so that `forget_replies(tag)` can find it."""
+    request.state.reply_tag = tag
+
+
+def _tag_keys(tag: str) -> tuple[str, str]:
+    """(the set of saved replies under a tag, the marker that the tag has been forgotten)"""
+    return f"idempotency-tag:{tag}", f"idempotency-forgotten:{tag}"
+
+
+async def forget_replies(tag: str) -> None:
+    """
+    Removes every saved reply under the tag, and any saved after this call: the marker is set
+    first, so a reply being saved at the same moment is caught by one side or the other.
+    """
+    redis = get_redis_client()
+    index, forgotten = _tag_keys(tag)
+    await redis.set(forgotten, "1", ex=_RESULT_TTL_SECONDS)
+    # redis-py types its set commands as either sync or async; this client is async.
+    saved = await cast("Awaitable[set[str]]", redis.smembers(index))
+    await redis.delete(index, *saved)
+
+
+async def _file_under_tag(tag: str, result_key: str) -> None:
+    redis = get_redis_client()
+    index, forgotten = _tag_keys(tag)
+    await cast("Awaitable[int]", redis.sadd(index, result_key))
+    await redis.expire(index, _RESULT_TTL_SECONDS)
+    if await redis.exists(forgotten):
+        await redis.delete(result_key)
 
 
 class IdempotencyMiddleware(BaseHTTPMiddleware):
@@ -108,6 +145,8 @@ class IdempotencyMiddleware(BaseHTTPMiddleware):
                 status_code=409,
             )
 
+        # Creates the state now, so that what the route puts in it is visible here.
+        request.state.reply_tag = None
         try:
             response = await call_next(request)
             body = b"".join([chunk async for chunk in response.body_iterator])  # type: ignore[attr-defined]
@@ -134,6 +173,8 @@ class IdempotencyMiddleware(BaseHTTPMiddleware):
                     ),
                     ex=_RESULT_TTL_SECONDS,
                 )
+                if request.state.reply_tag:
+                    await _file_under_tag(request.state.reply_tag, result_key)
             return Response(
                 content=body,
                 status_code=response.status_code,
