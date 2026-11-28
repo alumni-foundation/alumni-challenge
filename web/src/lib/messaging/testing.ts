@@ -14,6 +14,7 @@ export const message = (n: number, over: Partial<Message> = {}): Message => ({
   conversation_id: "c1",
   sender_id: THEM,
   body: `Message ${n}`,
+  deleted: false,
   created_at: at(n),
   read_at: null,
   ...over,
@@ -25,10 +26,11 @@ export const conversation = (id = "c1", n = 1, over: Partial<Conversation> = {})
   other_profile_id: "profile",
   other_full_name: "Baraka Sample",
   other_avatar_url: null,
-  last_message: { id: `last-${id}`, sender_id: THEM, body: "Earlier", created_at: at(n) },
+  last_message: { id: `last-${id}`, sender_id: THEM, body: "Earlier", deleted: false, created_at: at(n) },
   unread_count: 0,
   updated_at: at(n),
   can_send: true,
+  read_only_reason: null,
   ...over,
 });
 

@@ -10,6 +10,9 @@ Same-key requests that arrive while the first is still being handled
 get 409, not a second execution — the pattern payments (Phase 6) will
 depend on for "duplicate callback can't create a duplicate payment".
 
+A route whose refusals depend on the moment (who may write, a rate limit) calls
+`remember_success_only`, so that a retry with the same key is judged again.
+
 A route whose reply holds text that its owner can later delete tags the reply
 (`tag_reply`), so that `forget_replies` can remove the saved copy at once.
 """
@@ -59,6 +62,11 @@ def _cache_key(request: Request, idempotency_key: str) -> str:
 def tag_reply(request: Request, tag: str) -> None:
     """Marks this request's saved reply, so that `forget_replies(tag)` can find it."""
     request.state.reply_tag = tag
+
+
+def remember_success_only(request: Request) -> None:
+    """Saves this request's reply only if it succeeded."""
+    request.state.success_only = True
 
 
 def _tag_keys(tag: str) -> tuple[str, str]:
@@ -147,6 +155,7 @@ class IdempotencyMiddleware(BaseHTTPMiddleware):
 
         # Creates the state now, so that what the route puts in it is visible here.
         request.state.reply_tag = None
+        request.state.success_only = False
         try:
             response = await call_next(request)
             body = b"".join([chunk async for chunk in response.body_iterator])  # type: ignore[attr-defined]
@@ -154,7 +163,10 @@ class IdempotencyMiddleware(BaseHTTPMiddleware):
             # Only successful and deterministic-client-error responses are cached.
             # A 5xx is treated as transient — the client should be able to retry
             # with the same key and have the handler actually run again.
-            if response.status_code < 500 and response.status_code not in _NEVER_CACHED_STATUSES:
+            keep = response.status_code < 500 and response.status_code not in _NEVER_CACHED_STATUSES
+            if request.state.success_only:
+                keep = 200 <= response.status_code < 300
+            if keep:
                 headers = {
                     k: v
                     for k, v in response.headers.items()

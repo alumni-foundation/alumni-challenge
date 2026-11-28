@@ -82,12 +82,15 @@ const later = (a: string | null, b: string | null) => (!a ? b : !b ? a : timeKey
 
 /* ---- Messages ---------------------------------------------------------------------------- */
 
+const asDeleted = <T extends { body: string | null; deleted: boolean }>(m: T): T => ({ ...m, body: null, deleted: true });
+
 /** Adds or updates messages in a thread, keeping what is already known to be read or deleted. */
 export function mergeMessages(thread: Thread, incoming: Message[]): Thread {
   const byId = new Map(thread.messages.map((m) => [m.id, m]));
   for (const m of incoming) {
     const known = byId.get(m.id);
-    byId.set(m.id, { ...m, read_at: m.read_at ?? known?.read_at ?? null, body: thread.deleted[m.id] ? DELETED_TEXT : m.body });
+    const merged = { ...m, read_at: m.read_at ?? known?.read_at ?? null };
+    byId.set(m.id, thread.deleted[m.id] || known?.deleted ? asDeleted(merged) : merged);
   }
   return { ...thread, messages: [...byId.values()].sort(byAge) };
 }
@@ -140,7 +143,13 @@ export function mergeConversations(current: Conversation[], incoming: Conversati
   return [...byId.values()].sort(newestFirst);
 }
 
-const preview = (m: Message) => ({ id: m.id, sender_id: m.sender_id, body: Array.from(m.body).slice(0, PREVIEW_LENGTH).join(""), created_at: m.created_at });
+const preview = (m: Message) => ({
+  id: m.id,
+  sender_id: m.sender_id,
+  body: m.body === null ? null : Array.from(m.body).slice(0, PREVIEW_LENGTH).join(""),
+  deleted: m.deleted,
+  created_at: m.created_at,
+});
 
 /** Moves a conversation to the top with this message as its preview, unless it already shows this one or a newer one. */
 export function bumpConversation(items: Conversation[], m: Message, countUnread: boolean): Conversation[] {
@@ -196,11 +205,11 @@ export function applyEvent(state: MessagingState, event: LiveEvent, watching: st
         ? setThread(state, id, {
             ...thread,
             deleted: { ...thread.deleted, [gone]: true },
-            messages: thread.messages.map((m) => (m.id === gone ? { ...m, body: DELETED_TEXT } : m)),
+            messages: thread.messages.map((m) => (m.id === gone ? asDeleted(m) : m)),
           })
         : state;
       const row = next.conversations.items.find((c) => c.id === id);
-      return row?.last_message?.id === gone ? patchConversation(next, id, { last_message: { ...row.last_message, body: DELETED_TEXT } }) : next;
+      return row?.last_message?.id === gone ? patchConversation(next, id, { last_message: asDeleted(row.last_message) }) : next;
     }
     case "conversation.read": {
       const { conversation_id: id, reader_id, read_at } = event.data;

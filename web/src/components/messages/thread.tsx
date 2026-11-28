@@ -35,9 +35,9 @@ type BubbleProps = {
 
 function Bubble({ item, mine, first, last, from, arrived, receipt, canRetry, onRetry }: BubbleProps) {
   const pending = item.kind === "pending" ? item.pending : null;
-  const body = item.kind === "sent" ? item.message.body : item.pending.body;
+  const deleted = item.kind === "sent" && item.message.deleted;
+  const body = deleted ? DELETED_TEXT : item.kind === "sent" ? item.message.body : item.pending.body;
   const at = item.kind === "sent" ? item.message.created_at : item.pending.createdAt;
-  const deleted = item.kind === "sent" && body === DELETED_TEXT;
   const failed = pending?.status === "failed";
   return (
     <li
@@ -164,7 +164,7 @@ function MessageList({ conversationId, thread, name, canSend }: { conversationId
     return () => observer.disconnect();
   }, [controller, conversationId, hasOlder, loadingOlder, olderFailed, thread.messages.length]);
 
-  const newestMine = thread.messages.findLast((m) => m.sender_id === myId && m.body !== DELETED_TEXT);
+  const newestMine = thread.messages.findLast((m) => m.sender_id === myId && !m.deleted);
   const receiptFor = pending.length === 0 ? newestMine?.id : undefined;
   const retry = (key: string) => void controller.retry(conversationId, key);
 
@@ -298,7 +298,7 @@ function ReadOnly({ conversation }: { conversation: Conversation }) {
 function Announcer({ name }: { name: string }) {
   const { controller } = useMessagingSession();
   const [latest, setLatest] = useState<{ id: string; body: string } | null>(null);
-  useEffect(() => controller.onIncoming((m) => setLatest({ id: m.id, body: m.body })), [controller]);
+  useEffect(() => controller.onIncoming((m) => setLatest({ id: m.id, body: m.body ?? DELETED_TEXT })), [controller]);
   return (
     <div aria-live="polite" className="sr-only">
       {latest && (

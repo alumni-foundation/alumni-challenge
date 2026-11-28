@@ -26,12 +26,18 @@ type Conversation = {
   unread_count: number;        // messages from the other person after my last read
   updated_at: string;          // time of the last message, for sorting
   can_send: boolean;           // false when the connection ended, someone is blocked or suspended
+  read_only_reason:            // null exactly when can_send is true
+    | "blocked_by_you"         // I blocked them
+    | "connection_ended"
+    | "unavailable"            // they blocked me, or their account is suspended or deleted
+    | null;
 };
 
 type MessagePreview = {
   id: string;
   sender_id: string;           // uuid of the user
-  body: string;                // first ~140 characters
+  body: string | null;         // first 140 characters; null when deleted
+  deleted: boolean;
   created_at: string;
 };
 
@@ -39,7 +45,8 @@ type Message = {
   id: string;
   conversation_id: string;
   sender_id: string;
-  body: string;                // plain text, 1 to 2000 characters
+  body: string | null;         // plain text, 1 to 2000 characters; null when deleted
+  deleted: boolean;
   created_at: string;
   read_at: string | null;      // when the other person read it (null = not yet)
 };
@@ -52,6 +59,7 @@ type UnreadCount = { unread_count: number; unread_conversations: number };
 | Call | Purpose |
 |---|---|
 | `GET /conversations?limit=&offset=` | My conversations, newest activity first. Returns `Conversation[]` and `X-Total-Count`. |
+| `GET /conversations/{id}` | One `Conversation`, shaped like a list row (also one not listed yet). 404 unless I am in it. |
 | `POST /conversations` with `{ user_id }` | Open (or return the existing) conversation with a connected person. Used by the **Message** buttons, which could then link to `/messages?c={id}`. 403 when not connected. |
 | `GET /conversations/{id}/messages?limit=&before=` | A page of messages, newest first, cursor by `before` (a message id or time). |
 | `POST /conversations/{id}/messages` with `{ body }` | Send. Returns the `Message`. Needs `Idempotency-Key`. |
@@ -62,8 +70,16 @@ type UnreadCount = { unread_count: number; unread_conversations: number };
 
 - A push channel, so the open thread and the badge update without polling. **Built: see Live events below.**
 - Report a message (`POST /reports` with `target_type: "message"`), so moderators can review it.
-- Delete my own message (soft delete, shown as "Message deleted").
+- Delete my own message (soft delete: `deleted: true`, no `body`; the UI shows "Message deleted").
 - Rate limit per sender, and a clear `429` the UI can word nicely.
+
+## Sending: errors and retries
+
+- Only a **successful** send is remembered under its `Idempotency-Key`. A refused one (403, 429, or any other error) is
+  judged again when retried with the same key. `422 idempotency_key_reused` (same key, different message) and
+  `409 idempotency_in_progress` (the first attempt is still running) are unchanged.
+- A `429` from messaging (sending, or starting conversations) has a `Retry-After` header and the same number in
+  `error.retry_after_seconds`.
 
 ## Live events
 
@@ -77,7 +93,7 @@ Each has a name and one line of JSON as its data. Ids are UUID strings, times ar
 | `event:` | `data:` | Sent to |
 |---|---|---|
 | `ready` | `{}` | This stream, once, when it starts delivering. |
-| `message.created` | `Message` as `GET /conversations/{id}/messages` returns it: `{ id, conversation_id, sender_id, body, created_at, read_at }` (`read_at` is `null`) | The other member. **Not the sender**, so not the sender's other tabs either. |
+| `message.created` | `Message` as `GET /conversations/{id}/messages` returns it: `{ id, conversation_id, sender_id, body, deleted, created_at, read_at }` (`read_at` is `null`) | Both members. The sender's streams include the tab that sent it, which may hear it before its own request returns: match by `id`. |
 | `message.deleted` | `{ conversation_id, message_id }` | Both members. Show the message as "Message deleted". |
 | `conversation.read` | `{ conversation_id, reader_id, read_at }` | The other member. Their messages in that conversation, up to now, were read at `read_at`. |
 | `unread.changed` | `{ total }` | The person whose number it is. `total` equals `unread_count` from `GET /messages/unread-count`. |
@@ -92,7 +108,7 @@ event: ready
 data: {}
 
 event: message.created
-data: {"id": "…", "conversation_id": "…", "sender_id": "…", "body": "Hello", "created_at": "2026-11-28T18:00:00.123456Z", "read_at": null}
+data: {"id": "…", "conversation_id": "…", "sender_id": "…", "body": "Hello", "deleted": false, "created_at": "2026-11-28T18:00:00.123456Z", "read_at": null}
 
 event: unread.changed
 data: {"total": 1}

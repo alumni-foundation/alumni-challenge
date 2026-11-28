@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { applyEvent, applyNewestPage, applyOlderPage, DELETED_TEXT, emptyState, emptyThread, isSeen, mergeConversations, type MessagingState } from "./state";
+import { applyEvent, applyNewestPage, applyOlderPage, emptyState, emptyThread, isSeen, mergeConversations, type MessagingState } from "./state";
 import { at, conversation, ME, message, THEM } from "./testing";
 
 const loaded = (...ids: number[]) => applyNewestPage(emptyThread(), ids.map((n) => message(n)), 30);
@@ -53,21 +53,21 @@ describe("message.deleted", () => {
 
   it("replaces the text in place, in the thread and in the list preview", () => {
     const state = withThread({
-      conversations: { status: "ready", total: 1, loadingMore: false, items: [conversation("c1", 1, { last_message: { id: "m001", sender_id: THEM, body: "Message 1", created_at: at(1) } })] },
+      conversations: { status: "ready", total: 1, loadingMore: false, items: [conversation("c1", 1, { last_message: { id: "m001", sender_id: THEM, body: "Message 1", deleted: false, created_at: at(1) } })] },
     });
     const next = applyEvent(state, gone, null);
-    expect(next.threads.c1.messages).toMatchObject([{ id: "m001", body: DELETED_TEXT }]);
-    expect(next.conversations.items[0].last_message?.body).toBe(DELETED_TEXT);
+    expect(next.threads.c1.messages).toMatchObject([{ id: "m001", body: null, deleted: true }]);
+    expect(next.conversations.items[0].last_message).toMatchObject({ body: null, deleted: true });
   });
 
   it("stays deleted when a reply that was already on its way still has the text", () => {
     const next = applyEvent(withThread(), gone, null);
-    expect(applyNewestPage(next.threads.c1, [message(1)], 30).messages[0].body).toBe(DELETED_TEXT);
+    expect(applyNewestPage(next.threads.c1, [message(1)], 30).messages[0]).toMatchObject({ body: null, deleted: true });
   });
 
   it("applies to a message that has not loaded yet", () => {
     const next = applyEvent(withThread({ threads: { c1: emptyThread() } }), gone, null);
-    expect(applyNewestPage(next.threads.c1, [message(1)], 30).messages[0].body).toBe(DELETED_TEXT);
+    expect(applyNewestPage(next.threads.c1, [message(1)], 30).messages[0]).toMatchObject({ body: null, deleted: true });
   });
 });
 
