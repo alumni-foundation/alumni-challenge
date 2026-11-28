@@ -3,7 +3,7 @@ import uuid as uuid_module
 from datetime import UTC, datetime, timedelta
 
 import jwt
-from sqlalchemy import select
+from sqlalchemy import ColumnElement, and_, exists, or_, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.config import get_settings
@@ -114,6 +114,7 @@ async def issue_token_pair(
     user: User,
     device_label: str | None = None,
     ip_address: str | None = None,
+    family_id: uuid.UUID | None = None,
 ) -> tuple[str, str]:
     """Creates a new session (refresh token) and a fresh access token."""
     refresh_token = generate_refresh_token()
@@ -122,6 +123,7 @@ async def issue_token_pair(
         refresh_token_hash=hash_refresh_token(refresh_token),
         device_label=device_label,
         ip_address=ip_address,
+        family_id=family_id,
     )
     db.add(session)
     await db.flush()
@@ -130,11 +132,54 @@ async def issue_token_pair(
     return access_token, refresh_token
 
 
+def _family_of(session: Session) -> uuid.UUID:
+    return session.family_id or session.id
+
+
+def _same_sign_in(session: Session) -> ColumnElement[bool]:
+    """Matches every session that came from the same sign-in as this one, itself included."""
+    family = _family_of(session)
+    return and_(
+        Session.user_id == session.user_id,
+        or_(Session.id == family, Session.family_id == family),
+    )
+
+
+async def _sign_in_is_live(db: AsyncSession, *, session: Session) -> bool:
+    oldest_allowed = datetime.now(UTC) - timedelta(days=settings.refresh_token_expire_days)
+    live = exists().where(
+        _same_sign_in(session),
+        Session.revoked_at.is_(None),
+        Session.created_at >= oldest_allowed,
+    )
+    return bool(await db.scalar(select(live)))
+
+
+async def _end_sign_in(db: AsyncSession, *, session: Session) -> None:
+    """
+    Ends the sign-in this session belongs to. The token may have been rotated since the caller
+    learned about this session, so ending only this row could leave the device signed in.
+    """
+    await db.execute(
+        update(Session)
+        .where(_same_sign_in(session), Session.revoked_at.is_(None))
+        .values(revoked_at=datetime.now(UTC))
+    )
+
+
+def _signed_out() -> UnauthorizedError:
+    return UnauthorizedError(
+        "You have been signed out. Please log in again.", code="session_revoked"
+    )
+
+
 async def refresh_token_pair(db: AsyncSession, *, refresh_token: str) -> tuple[str, str]:
     """
-    Rotates the refresh token: the old one is revoked and a new one
-    issued on every use. Reusing an already-revoked refresh token
-    revokes the entire session chain — a signal the token was stolen.
+    Rotates the refresh token: the old one is revoked and a new one issued on every use.
+
+    A token whose sign-in has ended (signed out, revoked, expired, account suspended or deleted)
+    is refused with `session_revoked`, and nothing else changes. A token that was rotated away
+    and is used again while its sign-in is still live is treated as possible theft.
     """
     token_hash = hash_refresh_token(refresh_token)
     session = await db.scalar(select(Session).where(Session.refresh_token_hash == token_hash))
@@ -142,29 +187,36 @@ async def refresh_token_pair(db: AsyncSession, *, refresh_token: str) -> tuple[s
     if session is None:
         raise UnauthorizedError("Invalid refresh token.")
 
+    user = await db.get(User, session.user_id)
+    if user is None or user.status != UserStatus.ACTIVE:
+        raise _signed_out()
+
     if not session.is_active:
-        # Reuse of a revoked token — treat as compromised and kill every
-        # active session for this user, not just this one.
+        if session.rotated_at is None or not await _sign_in_is_live(db, session=session):
+            raise _signed_out()
+        # NOTE: this does not take effect. Raising skips the caller's commit, so the
+        # revocation is rolled back. Left as it was until reuse handling is decided,
+        # because two tabs refreshing at nearly the same moment can arrive here too.
         await _revoke_all_sessions(db, user_id=session.user_id)
         raise UnauthorizedError("This session has been revoked.")
 
     expires_at = session.created_at + timedelta(days=settings.refresh_token_expire_days)
     if datetime.now(UTC) > expires_at:
-        session.revoked_at = datetime.now(UTC)
-        await db.flush()
-        raise UnauthorizedError("Session has expired, please log in again.")
-
-    user = await db.get(User, session.user_id)
-    if user is None or user.status != UserStatus.ACTIVE:
-        raise UnauthorizedError("This account is not active.")
+        raise _signed_out()
 
     # Rotate: revoke the used token, issue a new session.
-    session.revoked_at = datetime.now(UTC)
-    session.last_used_at = datetime.now(UTC)
+    now = datetime.now(UTC)
+    session.revoked_at = now
+    session.rotated_at = now
+    session.last_used_at = now
     await db.flush()
 
     return await issue_token_pair(
-        db, user=user, device_label=session.device_label, ip_address=session.ip_address
+        db,
+        user=user,
+        device_label=session.device_label,
+        ip_address=session.ip_address,
+        family_id=_family_of(session),
     )
 
 
@@ -194,21 +246,19 @@ async def revoke_session(db: AsyncSession, *, user_id: uuid.UUID, session_id: uu
         from app.core.errors.exceptions import NotFoundError
 
         raise NotFoundError("Session not found.")
-    session.revoked_at = datetime.now(UTC)
-    await db.flush()
+    await _end_sign_in(db, session=session)
 
 
 async def revoke_session_by_token(
     db: AsyncSession, *, user_id: uuid.UUID, refresh_token: str
 ) -> None:
-    """Used by logout. Only ever ends one of the caller's own sessions."""
+    """Used by logout. Only ever ends one of the caller's own sign-ins."""
     token_hash = hash_refresh_token(refresh_token)
     session = await db.scalar(
         select(Session).where(Session.refresh_token_hash == token_hash, Session.user_id == user_id)
     )
     if session is not None:
-        session.revoked_at = datetime.now(UTC)
-        await db.flush()
+        await _end_sign_in(db, session=session)
 
 
 async def _revoke_all_sessions(db: AsyncSession, *, user_id: uuid.UUID) -> None:
