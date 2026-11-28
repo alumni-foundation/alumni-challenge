@@ -108,6 +108,12 @@ export function refreshTokens(refreshToken: string, visitor: Record<string, stri
   return promise;
 }
 
+/** The result of a refresh of this token made in the last 30s, if there was one. Never calls the API. */
+export function recentRefresh(refreshToken: string): Promise<RefreshResult> | null {
+  const entry = inflight.get(refreshToken);
+  return entry && Date.now() - entry.at <= TTL_MS ? entry.promise : null;
+}
+
 export const jsonError = (status: number, code: string, message: string) =>
   NextResponse.json({ error: { code, message } }, { status });
 

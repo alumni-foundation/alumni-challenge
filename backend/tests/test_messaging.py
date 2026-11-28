@@ -138,7 +138,7 @@ def _code(r: Response) -> str:
 def announced() -> Iterator[list[events.MessagingEvent]]:
     seen: list[events.MessagingEvent] = []
 
-    async def _record(event: events.MessagingEvent) -> None:
+    async def _record(db: AsyncSession, event: events.MessagingEvent) -> None:
         seen.append(event)
 
     remove = events.subscribe(_record)
@@ -987,7 +987,7 @@ async def test_a_failing_subscriber_does_not_fail_the_request(
 ) -> None:
     a, _, thread = await _thread(client, db_session)
 
-    async def _broken(event: events.MessagingEvent) -> None:
+    async def _broken(db: AsyncSession, event: events.MessagingEvent) -> None:
         raise RuntimeError("redis is down")
 
     remove = events.subscribe(_broken)

@@ -218,7 +218,7 @@ async def test_a_change_is_committed_before_it_is_announced(world: World) -> Non
     a, b, thread = await world.thread()
     seen_by_another_connection: list[tuple[str, bool]] = []
 
-    async def _look(event: events.MessagingEvent) -> None:
+    async def _look(_: AsyncSession, event: events.MessagingEvent) -> None:
         async with world.factory() as db:
             message = await db.get(Message, event.message_id)
         done = (

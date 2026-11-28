@@ -541,6 +541,7 @@ async def mark_read(
         member_ids=_members(conversation),
         message_id=newest,
         actor_user_id=user_id,
+        read_at=now,
     )
 
 

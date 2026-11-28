@@ -8,6 +8,7 @@ from app.infrastructure.database.session import get_db_session
 from app.modules.identity.dependencies import get_current_user
 from app.modules.identity.models import User
 from app.modules.messaging import events, schemas, service
+from app.modules.messaging import live as _live  # noqa: F401 — subscribes to events
 
 router = APIRouter(tags=["messaging"])
 
@@ -93,7 +94,7 @@ async def send_message(
     # The saved reply holds the text, so deleting the message has to be able to remove it.
     tag_reply(request, _reply_tag(message.id))
     if event is not None:
-        await events.emit(event)
+        await events.emit(db, event)
     return result
 
 
@@ -107,7 +108,7 @@ async def mark_conversation_read(
     event = await service.mark_read(db, user.id, conversation_id)
     await db.commit()
     if event is not None:
-        await events.emit(event)
+        await events.emit(db, event)
     return Response(status_code=status.HTTP_204_NO_CONTENT)
 
 
@@ -132,5 +133,5 @@ async def delete_message(
     # failed the first time.
     await forget_replies(_reply_tag(message_id))
     if event is not None:
-        await events.emit(event)
+        await events.emit(db, event)
     return Response(status_code=status.HTTP_204_NO_CONTENT)

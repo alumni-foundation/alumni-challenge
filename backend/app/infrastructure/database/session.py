@@ -1,4 +1,5 @@
-from collections.abc import AsyncGenerator
+from collections.abc import AsyncGenerator, Callable
+from contextlib import AbstractAsyncContextManager
 
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_async_engine
 from sqlalchemy.orm import DeclarativeBase
@@ -37,6 +38,17 @@ async def get_db_session() -> AsyncGenerator[AsyncSession, None]:
     """FastAPI dependency — yields a session, always closed after the request."""
     async with async_session_factory() as session:
         yield session
+
+
+SessionFactory = Callable[[], AbstractAsyncContextManager[AsyncSession]]
+
+
+def get_session_factory() -> SessionFactory:
+    """
+    FastAPI dependency for code that must not hold a session for a whole request, such as an
+    event stream: it opens one with `async with` only while it needs it.
+    """
+    return async_session_factory
 
 
 async def check_database_connection() -> bool:

@@ -236,8 +236,9 @@ The three client `ReadError`s of the first gate were a keep-alive race: the load
 
 - [x] Conversations and access checks
 - [x] Messages persisted before counted as sent
-- [ ] Live updates with identity checks, Redis coordination across nodes (Server-Sent Events,
-  not WebSockets: decision of 28 Nov 2026 below)
+- [x] Live updates with identity checks, Redis coordination across nodes (Server-Sent Events,
+  not WebSockets: decision of 28 Nov 2026 below). API stream and web proxy route; the screens
+  do not listen yet
 - [x] Read state, unread counts, blocking, message reporting
 - [x] Message rate limits and spam controls
 - [ ] Realtime service deployable and scalable on its own
@@ -435,8 +436,18 @@ company's own staff.
 
 Decision of 28 Nov 2026 (owner): live updates will use Server-Sent Events through the web
 app's existing server-side proxy, not WebSockets. The browser never reaches the API directly and
-the proxy cannot pass WebSockets. Redis pub/sub carries events between API workers. Building the
-stream is the next task.
+the proxy cannot pass WebSockets. Redis pub/sub carries events between API workers. There is
+no replay and no `Last-Event-ID`: after a reconnect the client refetches the unread count and the
+open conversation.
+
+Added 28 Nov 2026: the live-update stream (no screen changes yet).
+
+- [x] `GET /events/stream` and the web route `/api/events`: one Redis channel per user; events
+  published after commit, to the right people only, and a failed publish never fails the request;
+  no database connection held while streaming; session and account re-checked every minute; at
+  most 5 streams per user; contract in `web/MESSAGING_API_WISHLIST.md`, "Live events"
+  (`backend/app/modules/live`, `backend/app/modules/messaging/live.py`,
+  `tests/test_live_events.py`, `web/src/app/api/events/route.test.ts`)
 
 Added 28 Nov 2026: the messaging backend (no stream and no web changes yet).
 
