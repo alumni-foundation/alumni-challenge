@@ -54,6 +54,15 @@ _VISIBILITY_REQUIRES: dict[ProfileVisibility, ViewerTier] = {
 }
 
 
+def visible_to_signed_in_member(visibility: ProfileVisibility, *, connected: bool) -> bool:
+    """
+    Whether an ordinary member (not staff, not the owner) may see a profile of this visibility,
+    for places that show many people at once and cannot call get_profile_for_viewer for each.
+    """
+    tier = ViewerTier.CONNECTION if connected else ViewerTier.MEMBER
+    return tier >= _VISIBILITY_REQUIRES[visibility]
+
+
 async def _validate_school(db: AsyncSession, school_id: uuid.UUID) -> None:
     org = await db.get(Organization, school_id)
     if (

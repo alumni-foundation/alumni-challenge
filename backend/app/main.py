@@ -86,6 +86,7 @@ from app.modules.files.router import router as files_router  # noqa: E402
 from app.modules.identity.account_router import router as account_router  # noqa: E402
 from app.modules.identity.self_service import router as self_service_router  # noqa: E402
 from app.modules.memberships.router import router as roles_router  # noqa: E402
+from app.modules.messaging.router import router as messaging_router  # noqa: E402
 from app.modules.moderation.router import router as moderation_router  # noqa: E402
 from app.modules.organizations.router import router as organizations_router  # noqa: E402
 from app.modules.payments.router import router as payments_router  # noqa: E402
@@ -107,6 +108,7 @@ app.include_router(day_router.tickets_router, prefix=settings.api_v1_prefix)
 app.include_router(day_router.organizer_router, prefix=settings.api_v1_prefix)
 app.include_router(event_series_router, prefix=settings.api_v1_prefix)
 app.include_router(files_router, prefix=settings.api_v1_prefix)
+app.include_router(messaging_router, prefix=settings.api_v1_prefix)
 app.include_router(moderation_router, prefix=settings.api_v1_prefix)
 app.include_router(roles_router, prefix=settings.api_v1_prefix)
 app.include_router(organizations_router, prefix=settings.api_v1_prefix)

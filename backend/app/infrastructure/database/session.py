@@ -17,6 +17,9 @@ engine = create_async_engine(
     max_overflow=settings.database_max_overflow,
     pool_pre_ping=True,  # detects dead connections instead of failing requests on them
     echo=settings.debug,
+    # Keeps bound values (message text, password hashes, addresses) out of SQL logging and out
+    # of the text of database errors, which end up in application logs.
+    hide_parameters=True,
 )
 
 async_session_factory = async_sessionmaker(

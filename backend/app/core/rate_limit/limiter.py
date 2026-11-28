@@ -16,13 +16,19 @@ from app.core.errors.exceptions import RateLimitedError
 from app.infrastructure.redis import get_redis_client
 
 
-async def hit(key: str, *, limit: int, window_seconds: int) -> None:
+async def hit(
+    key: str,
+    *,
+    limit: int,
+    window_seconds: int,
+    message: str = "Too many requests. Please try again later.",
+) -> None:
     redis = get_redis_client()
     current = await redis.incr(key)
     if current == 1:
         await redis.expire(key, window_seconds)
     if current > limit:
-        raise RateLimitedError("Too many requests. Please try again later.")
+        raise RateLimitedError(message)
 
 
 def client_ip(request: Request) -> str:
