@@ -8,6 +8,7 @@ import { useQueryClient } from "@tanstack/react-query";
 import { authCall } from "@/lib/api/client";
 import { useConnections, useMe, useOrgs, useRoles } from "@/lib/api/hooks";
 import type { Profile } from "@/lib/api/types";
+import { useLiveSession, useMessagingSession } from "@/lib/messaging/react";
 import { navGroupsFor, type NavGroup, type NavItem } from "@/lib/nav";
 import { topRoleLabel } from "@/lib/roles";
 import { cn } from "@/lib/utils";
@@ -46,7 +47,10 @@ function useIncomingCount(): number {
 
 function useSignOut() {
   const qc = useQueryClient();
+  const messaging = useMessagingSession();
   return async () => {
+    // First, so that the live connection is closed and unsent text is gone whatever the server answers.
+    messaging.signOut();
     try {
       await authCall("logout");
     } finally {
@@ -366,6 +370,7 @@ export function AppShell({ profile, sidebar, children }: { profile: Profile | nu
   // The saved choice comes from a cookie, so the server draws the right width. With no choice yet, CSS decides by
   // screen width (collapsed under 1280px, expanded from 1280px) and the toggle starts from the same rule.
   const [pref, setPref] = useState(sidebar);
+  useLiveSession(useMe().data?.id);
   const wide = useWide();
   const expanded = pref ? pref === "expanded" : wide;
   function toggle() {

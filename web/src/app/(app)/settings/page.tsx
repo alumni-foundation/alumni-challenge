@@ -10,6 +10,7 @@ import { api, authCall } from "@/lib/api/client";
 import { friendlyError } from "@/lib/api/messages";
 import { useMe, useSessions, useWrite } from "@/lib/api/hooks";
 import type { Session } from "@/lib/api/types";
+import { useMessagingSession } from "@/lib/messaging/react";
 import { formatDate } from "@/lib/utils";
 
 function Section({ icon: Icon, title, children }: { icon: React.ElementType; title: string; children: React.ReactNode }) {
@@ -23,6 +24,7 @@ function Section({ icon: Icon, title, children }: { icon: React.ElementType; tit
 
 export default function SettingsPage() {
   const qc = useQueryClient();
+  const messaging = useMessagingSession();
   const toast = useToast();
   const me = useMe();
   const sessions = useSessions();
@@ -43,6 +45,7 @@ export default function SettingsPage() {
   }
 
   async function logOut() {
+    messaging.signOut();
     try {
       await authCall("logout");
     } finally {

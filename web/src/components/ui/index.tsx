@@ -88,7 +88,7 @@ export function PasswordInput(p: React.ComponentProps<"input">) {
     </div>
   );
 }
-export const Textarea = (p: React.TextareaHTMLAttributes<HTMLTextAreaElement>) => (
+export const Textarea = (p: React.ComponentProps<"textarea">) => (
   <textarea {...p} className={cn(fieldClass, "min-h-28 py-2.5", p.className)} />
 );
 export const Select = (p: React.SelectHTMLAttributes<HTMLSelectElement>) => (

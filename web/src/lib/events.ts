@@ -65,7 +65,11 @@ export function timeLeft(iso: string, now = Date.now()): { minutes: number; seco
 }
 
 /** One new key per booking intent. The same key is sent on every retry of that intent, so it can never book twice. */
-export const newIdempotencyKey = () => globalThis.crypto.randomUUID();
+export const newIdempotencyKey = () => {
+  // randomUUID exists only on https and localhost; a phone opening the dev server by its address has neither.
+  if (typeof globalThis.crypto.randomUUID === "function") return globalThis.crypto.randomUUID();
+  return Array.from(globalThis.crypto.getRandomValues(new Uint8Array(16)), (b) => b.toString(16).padStart(2, "0")).join("");
+};
 
 /** A ticket code is 64 hex characters. */
 export const isTicketCode = (value: string) => /^[0-9a-f]{64}$/.test(value);

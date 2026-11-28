@@ -1,8 +1,7 @@
 # Messaging API wishlist
 
-The `/messages` page, the chat icon in the top bar and the **Message** buttons (profile pages, directory cards) are a
-layout only. There is no messaging backend, so nothing here is called yet. This is what the web app needs, so the
-backend agent can decide what to build. Names follow the existing API style (snake_case, UUID ids, ISO-8601 UTC times,
+The messaging API exists and the `/messages` page uses it. The **Message** buttons (profile pages, directory cards) are
+not wired up yet. This was the list of what the web app needed; it stays as the description of the shapes and events. Names follow the existing API style (snake_case, UUID ids, ISO-8601 UTC times,
 `limit` / `offset` paging with `X-Total-Count`).
 
 ## Rules the UI assumes
