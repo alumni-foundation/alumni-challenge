@@ -28,6 +28,7 @@ SECRET_FIELDS = {
     "SMTP_PASSWORD",
     "RESEND_API_KEY",
     "SENTRY_DSN",
+    "VAPID_PRIVATE_KEY",
 }
 
 

@@ -468,6 +468,41 @@ Added 28 Nov 2026: the messaging backend (no stream and no web changes yet).
   saved send reply from Redis at once (`tests/test_messaging.py`)
 - [ ] Web: connect `/messages`, the chat badge and the Message buttons to the API
 
+Added 29 Nov 2026: the web app is installable (PWA).
+
+- [x] Web app manifest, home-screen icons (192, 512, maskable 512) made from the logo, Apple web app
+  tags; the app opens on `/start`, which leads to the signed-in person's home
+  (`web/src/app/manifest.ts`, `web/public/icons`)
+- [x] Hand-written service worker, registered in production builds only: pages from the network with an
+  offline page as fallback, build assets and icons from caches named per build, nothing under `/api`,
+  old caches deleted on activate (`web/public/sw.js`, `web/public/offline.html`)
+- [x] "Install app" in the account menu: the browser's own dialog, a how-to on iPhone, hidden once
+  installed (`web/src/lib/pwa/install.ts`, `install.test.ts`)
+
+Added 29 Nov 2026: notifications for new messages (Web Push).
+
+- [x] Subscriptions per browser, only the owner's, only to the browser makers' push services, tied to
+  the sign-in that made them; removed with the account and included in the data export
+  (`backend/app/modules/push`, migration `c7d748f7f433_push_subscriptions`)
+- [x] A new message queues a worker job that notifies the recipient's browsers with the sender's first
+  name and the conversation id, never the text; nothing to the sender or once the thread is
+  read-only; dead subscriptions removed; off without the VAPID settings, and a failed push never
+  affects sending (`backend/app/infrastructure/push`, `tests/test_push.py`)
+- [x] Web: the notification (none while that conversation is on screen; a tap opens it) and the switch
+  in Settings, which asks permission only when turned on and explains a block and the iPhone case
+  (`web/public/sw.js`, `web/src/lib/pwa/push.ts`, `components/pwa/notifications-setting.tsx`)
+
+Added 29 Nov 2026: the Android app (Trusted Web Activity) is prepared.
+
+- [x] Bubblewrap project for `appalumni.africa`, package `foundation.alumnichallenge.app`, with
+  notifications passed through; no signing key in the repository (`android/`)
+- [x] `/.well-known/assetlinks.json` from `ANDROID_CERT_SHA256`, empty when unset
+  (`web/src/lib/android/asset-links.ts`, `asset-links.test.ts`)
+- [x] Steps for the upload key, the bundle, Play Console and checking for the browser bar
+  (`android/README.md`)
+- [ ] Build the app (no Java or Android tools on this machine), publish it through Play and check it
+  on a phone
+
 ---
 
 ## DEFERRED BY DECISION (tracked, not forgotten)

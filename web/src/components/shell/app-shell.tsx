@@ -11,9 +11,12 @@ import type { Profile } from "@/lib/api/types";
 import { useLiveSession, useMessagingSession } from "@/lib/messaging/react";
 import { navGroupsFor, type NavGroup, type NavItem } from "@/lib/nav";
 import { topRoleLabel } from "@/lib/roles";
+import { promptInstall } from "@/lib/pwa/install";
+import { forgetPushOnSignOut, syncPush } from "@/lib/pwa/push";
 import { cn } from "@/lib/utils";
 import { Avatar, Dialog } from "@/components/ui";
 import { Icon3D } from "@/components/ui/icon3d";
+import { InstallMenuItem, IosInstallDialog, useInstallMode } from "@/components/pwa/install-app";
 import { Logo, LogoTile } from "./logo";
 import { MessagesLink } from "./messages-link";
 import { NotificationBell } from "./notification-bell";
@@ -51,6 +54,8 @@ function useSignOut() {
   return async () => {
     // First, so that the live connection is closed and unsent text is gone whatever the server answers.
     messaging.signOut();
+    // While still signed in, so the server can be told.
+    await forgetPushOnSignOut();
     try {
       await authCall("logout");
     } finally {
@@ -80,7 +85,7 @@ function useDismiss(open: boolean, onClose: () => void) {
   return ref;
 }
 
-const menuItem = "flex min-h-11 w-full items-center gap-3 rounded-lg px-3 py-2 text-left text-small text-ink hover:bg-sunken";
+const menuItem = "flex min-h-11 w-full items-center gap-3 rounded-lg px-3 py-2 text-left text-small text-ink touch-manipulation select-none hover:bg-sunken active:bg-sunken";
 
 type Placement = "down" | "rail";
 const menuPlace = (p: Placement, w: string) =>
@@ -93,6 +98,8 @@ function ProfileMenu({ profile, placement = "down" }: { profile: Profile | null;
   const roles = useRoles();
   const signOut = useSignOut();
   const roleName = topRoleLabel(roles.data);
+  const installMode = useInstallMode();
+  const [iosHelp, setIosHelp] = useState(false);
 
   return (
     <div ref={ref} className={cn("relative", placement === "rail" && "w-full")}>
@@ -136,11 +143,22 @@ function ProfileMenu({ profile, placement = "down" }: { profile: Profile | null;
           <Link role="menuitem" href="/settings" onClick={() => setOpen(false)} className={menuItem}>
             <Settings className="size-4" aria-hidden /> Settings
           </Link>
+          <InstallMenuItem
+            mode={installMode}
+            className={menuItem}
+            onSelect={(mode) => {
+              setOpen(false);
+              if (mode === "ios") setIosHelp(true);
+              else void promptInstall();
+            }}
+          />
           <button role="menuitem" type="button" onClick={signOut} className={cn(menuItem, "text-danger-ink hover:bg-danger-soft")}>
             <LogOut className="size-4" aria-hidden /> Log out
           </button>
         </div>
       )}
+      {/* Outside the menu, which closes (and unmounts what is in it) when the item is chosen. */}
+      <IosInstallDialog open={iosHelp} onClose={() => setIosHelp(false)} />
     </div>
   );
 }
@@ -370,7 +388,12 @@ export function AppShell({ profile, sidebar, children }: { profile: Profile | nu
   // The saved choice comes from a cookie, so the server draws the right width. With no choice yet, CSS decides by
   // screen width (collapsed under 1280px, expanded from 1280px) and the toggle starts from the same rule.
   const [pref, setPref] = useState(sidebar);
-  useLiveSession(useMe().data?.id);
+  const userId = useMe().data?.id;
+  useLiveSession(userId);
+  useEffect(() => {
+    // A failure only means no notifications until the next visit; Settings shows the real state.
+    if (userId) void syncPush(userId).catch(() => {});
+  }, [userId]);
   const wide = useWide();
   const expanded = pref ? pref === "expanded" : wide;
   function toggle() {

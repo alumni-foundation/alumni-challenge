@@ -93,6 +93,21 @@ class Settings(BaseSettings):
     # from SECRET_KEY); production must set its own, different from SECRET_KEY.
     ticket_signing_key: SecretStr | None = None
 
+    # Web Push (notifications). All three set turns it on; otherwise it is off and nothing else
+    # changes. Make a pair with `python -m app.cli generate-vapid-keys`. Changing the keys cancels
+    # every existing subscription.
+    vapid_public_key: str | None = None
+    vapid_private_key: SecretStr | None = None
+    # Who the push services can contact about our messages: "mailto:..." or an https URL.
+    vapid_subject: str | None = None
+
+    @field_validator("vapid_public_key", "vapid_private_key", "vapid_subject", mode="before")
+    @classmethod
+    def _blank_vapid_setting_is_unset(cls, value: object) -> object:
+        if isinstance(value, str):
+            return value.strip() or None
+        return value
+
     @field_validator("cors_allowed_origins", mode="before")
     @classmethod
     def _blank_cors_allows_every_origin(cls, value: object) -> object:
@@ -187,6 +202,14 @@ class Settings(BaseSettings):
                 f"characters; set a real random secret before running in {self.environment}."
             )
         return self
+
+    @property
+    def push_enabled(self) -> bool:
+        return bool(
+            self.vapid_public_key
+            and self.vapid_private_key
+            and (self.vapid_subject or "").startswith(("mailto:", "https://"))
+        )
 
     @property
     def is_production(self) -> bool:

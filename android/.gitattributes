@@ -1,0 +1,6 @@
+# The Unix build script breaks with Windows line endings.
+gradlew text eol=lf
+*.bat text eol=crlf
+*.jar binary
+# Bubblewrap compares a checksum of this file.
+twa-manifest.json text eol=lf

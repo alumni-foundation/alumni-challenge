@@ -238,6 +238,12 @@ async def session_is_live(db: AsyncSession, *, user_id: uuid.UUID, session_id: u
     return bool(datetime.now(UTC) <= row.created_at + lifetime)
 
 
+async def sign_in_of(db: AsyncSession, *, session_id: uuid.UUID) -> uuid.UUID | None:
+    """The id that stays the same for one sign-in however often its token is rotated."""
+    session = await db.get(Session, session_id)
+    return None if session is None else _family_of(session)
+
+
 async def revoke_session(db: AsyncSession, *, user_id: uuid.UUID, session_id: uuid.UUID) -> None:
     session = await db.get(Session, session_id)
     if session is None or session.user_id != user_id:
