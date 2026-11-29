@@ -51,7 +51,14 @@ async def subscribe(
     }
     saved = await db.scalar(
         pg_insert(PushSubscription)
-        .values(id=uuid.uuid4(), endpoint=data.endpoint, **values)
+        # The real time of the insert: the column's default, now(), is the same for every row
+        # written in one transaction, which would leave "oldest" undecided.
+        .values(
+            id=uuid.uuid4(),
+            endpoint=data.endpoint,
+            created_at=func.clock_timestamp(),
+            **values,
+        )
         .on_conflict_do_update(
             constraint="uq_push_subscriptions_endpoint",
             set_={**values, "updated_at": func.clock_timestamp()},
@@ -69,10 +76,17 @@ async def subscribe(
             "on again.",
             code="subscription_in_use",
         )
+    # Over the limit, the others are dropped in this order: never notified first, then the longest
+    # since a notification, then the oldest, then by id. So it is read newest first and the ones
+    # past the limit go. The one just saved always stays.
     surplus = (
         select(PushSubscription.id)
         .where(PushSubscription.user_id == user_id, PushSubscription.id != saved)
-        .order_by(PushSubscription.updated_at.desc(), PushSubscription.id)
+        .order_by(
+            PushSubscription.last_used_at.desc().nulls_last(),
+            PushSubscription.created_at.desc(),
+            PushSubscription.id.desc(),
+        )
         .offset(MAX_SUBSCRIPTIONS_PER_USER - 1)
     )
     await db.execute(delete(PushSubscription).where(PushSubscription.id.in_(surplus)))

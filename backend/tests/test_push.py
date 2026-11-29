@@ -7,13 +7,14 @@ import base64
 import json
 import uuid
 from collections.abc import Iterator
+from datetime import UTC, datetime, timedelta
 from typing import Any
 
 import pytest
 from httpx import AsyncClient
 from pywebpush import WebPushException
 from requests import Response
-from sqlalchemy import select
+from sqlalchemy import select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.config import Settings, get_settings
@@ -159,18 +160,80 @@ async def test_a_browser_changes_hands_only_with_its_own_keys(
     assert [r.user_id for r in await _rows(db_session)] == [b.user_id]
 
 
+LONG_AGO = datetime(2025, 1, 1, tzinfo=UTC)
+
+
+async def _dated(db: AsyncSession, endpoint: str, **times: datetime) -> None:
+    stmt = update(PushSubscription).where(PushSubscription.endpoint == endpoint)
+    await db.execute(stmt.values(**times))
+
+
+async def _full(client: AsyncClient, db: AsyncSession, member: Member) -> list[str]:
+    """As many browsers as are kept, created a day apart, oldest first."""
+    endpoints = []
+    for day in range(service.MAX_SUBSCRIPTIONS_PER_USER):
+        endpoints.append(await _subscribed(client, db, member))
+        await _dated(db, endpoints[-1], created_at=LONG_AGO + timedelta(days=day))
+    return endpoints
+
+
 async def test_only_a_few_browsers_are_kept(
     client: AsyncClient, db_session: AsyncSession, push_on: None
 ) -> None:
     member = await _member(db_session)
-    endpoints = [
-        await _subscribed(client, db_session, member)
-        for _ in range(service.MAX_SUBSCRIPTIONS_PER_USER + 2)
-    ]
+    endpoints = await _full(client, db_session, member)
+    # The oldest of all is still being notified, so it is not the one to go.
+    await _dated(db_session, endpoints[0], last_used_at=LONG_AGO + timedelta(days=100))
 
-    kept = {r.endpoint for r in await _rows(db_session)}
-    assert len(kept) == service.MAX_SUBSCRIPTIONS_PER_USER
-    assert endpoints[-1] in kept and endpoints[0] not in kept
+    first = await _subscribed(client, db_session, member)
+    assert {r.endpoint for r in await _rows(db_session)} == {*endpoints, first} - {endpoints[1]}
+
+    second = await _subscribed(client, db_session, member)
+    assert {r.endpoint for r in await _rows(db_session)} == {*endpoints, first, second} - {
+        endpoints[1],
+        endpoints[2],
+    }
+
+
+async def test_among_notified_browsers_the_longest_quiet_one_goes(
+    client: AsyncClient, db_session: AsyncSession, push_on: None
+) -> None:
+    member = await _member(db_session)
+    endpoints = await _full(client, db_session, member)
+    # Notified in the opposite order to creation: the newest has been quiet longest.
+    for age, endpoint in enumerate(endpoints):
+        await _dated(db_session, endpoint, last_used_at=LONG_AGO + timedelta(days=100 - age))
+
+    new = await _subscribed(client, db_session, member)
+
+    assert {r.endpoint for r in await _rows(db_session)} == {*endpoints[:-1], new}
+
+
+async def test_a_tie_is_settled_the_same_way_every_time(
+    client: AsyncClient, db_session: AsyncSession, push_on: None
+) -> None:
+    member = await _member(db_session)
+    endpoints = await _full(client, db_session, member)
+    for endpoint in endpoints:
+        await _dated(db_session, endpoint, created_at=LONG_AGO)
+    lowest = min(await _rows(db_session), key=lambda r: r.id).endpoint
+
+    new = await _subscribed(client, db_session, member)
+
+    assert {r.endpoint for r in await _rows(db_session)} == {*endpoints, new} - {lowest}
+
+
+async def test_each_browser_gets_its_own_creation_time(
+    client: AsyncClient, db_session: AsyncSession, push_on: None
+) -> None:
+    """Even inside one transaction, as here."""
+    member = await _member(db_session)
+    endpoints = [await _subscribed(client, db_session, member) for _ in range(3)]
+
+    rows = sorted(await _rows(db_session), key=lambda r: r.created_at)
+
+    assert [r.endpoint for r in rows] == endpoints
+    assert len({r.created_at for r in rows}) == 3
 
 
 @pytest.mark.parametrize(
