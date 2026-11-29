@@ -241,10 +241,16 @@ async def _views(
     for conversation in conversations:
         other_id = others[conversation.id]
         status = statuses.get(other_id)
-        state = _judge(links.get(other_id, []), user_id=user_id, other_status=status)
-        # A suspended or deleted account's profile is not shown to other members anywhere.
-        # A deleted one is named as such, so the history still reads as a conversation.
-        profile = profiles.get(other_id) if status == UserStatus.ACTIVE else None
+        rows = links.get(other_id, [])
+        state = _judge(rows, user_id=user_id, other_status=status)
+        blocked_by_them = any(
+            c.status == ConnectionStatus.BLOCKED and c.blocked_by == other_id for c in rows
+        )
+        # A suspended or deleted account's profile is not shown here, and a deleted one is named
+        # as such. Someone who blocked you looks like a suspended account: showing their name
+        # next to "unavailable" would give the block away.
+        shown = status == UserStatus.ACTIVE and not blocked_by_them
+        profile = profiles.get(other_id) if shown else None
         avatar = None
         if (
             profile is not None

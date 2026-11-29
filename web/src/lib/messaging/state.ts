@@ -36,6 +36,8 @@ export type Pending = {
   createdAt: string;
   status: "sending" | "failed";
   error?: { code: string; message: string };
+  /** The message has already been announced to us, while the call that sent it is still open. */
+  echoed?: boolean;
 };
 
 export type MessagingState = {
@@ -192,7 +194,7 @@ export function applyEvent(state: MessagingState, event: LiveEvent, watching: st
       const next = thread
         ? setThread(state, m.conversation_id, {
             ...mergeMessages(thread, [m]),
-            arrived: isNew ? { ...thread.arrived, [m.id]: true as const } : thread.arrived,
+            arrived: isNew && !mine ? { ...thread.arrived, [m.id]: true as const } : thread.arrived,
           })
         : state;
       const items = bumpConversation(next.conversations.items, m, !mine && isNew && watching !== m.conversation_id);

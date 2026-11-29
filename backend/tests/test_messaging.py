@@ -639,6 +639,31 @@ async def test_only_the_blocker_is_given_the_block_as_the_reason(
     assert (await _list(client, a))[0]["read_only_reason"] == "unavailable"
 
 
+async def test_being_blocked_looks_the_same_as_the_other_account_being_suspended(
+    client: AsyncClient, db_session: AsyncSession
+) -> None:
+    a, b, thread = await _thread(client, db_session)
+    await _sent(client, a, thread)
+    r = await client.post(
+        f"{API}/connections/block", json={"user_id": str(a.user_id)}, headers=b.headers
+    )
+    assert r.status_code == 201, r.text
+    blocked = await _one(client, a, thread)
+    assert await _list(client, a) == [blocked]
+    # The blocker still sees who they blocked.
+    assert (await _one(client, b, thread))["other_full_name"] == "Amina Otieno"
+
+    block = await db_session.scalar(select(Connection))
+    user = await db_session.get(User, b.user_id)
+    assert block is not None and user is not None
+    block.status, block.blocked_by = ConnectionStatus.ACCEPTED, None
+    user.status = UserStatus.SUSPENDED
+    await db_session.flush()
+
+    assert await _one(client, a, thread) == blocked
+    assert blocked["other_full_name"] is None and blocked["other_profile_id"] is None
+
+
 @pytest.mark.parametrize("status", [UserStatus.SUSPENDED, UserStatus.DELETED])
 @pytest.mark.parametrize("blocked", [False, True])
 async def test_a_suspended_or_deleted_account_is_unavailable(

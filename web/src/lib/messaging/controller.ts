@@ -375,6 +375,7 @@ export class MessagingController {
       event.data.conversation_id === this.active &&
       event.data.sender_id !== this.state.userId &&
       !this.state.threads[event.data.conversation_id]?.messages.some((m) => m.id === event.data.id);
+    if (event.type === "message.created") this.noteEcho(event.data);
     this.set(applyEvent(this.state, event, watching));
     if (event.type === "message.created") {
       if (fresh) for (const listener of this.incoming) listener(event.data);
@@ -388,6 +389,17 @@ export class MessagingController {
       const shown = this.state.conversations.items.reduce((sum, c) => sum + c.unread_count, 0);
       if (shown !== event.data.total) this.reconcileSoon();
     }
+  }
+
+  /**
+   * My own message can be announced before the call that sent it returns. The pending copy is
+   * marked so that it is not shown twice; it stays in the outbox until the call settles.
+   */
+  private noteEcho(m: Message) {
+    if (m.sender_id !== this.state.userId) return;
+    if (this.state.threads[m.conversation_id]?.messages.some((x) => x.id === m.id)) return;
+    const match = this.state.outbox[m.conversation_id]?.find((p) => p.status === "sending" && !p.echoed && p.body === m.body);
+    if (match) this.updatePending(m.conversation_id, match.key, { echoed: true });
   }
 
   /** Several events usually come together; one re-read covers them. */

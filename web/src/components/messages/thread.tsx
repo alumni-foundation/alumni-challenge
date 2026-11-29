@@ -96,7 +96,9 @@ function Bubble({ item, mine, first, last, from, arrived, receipt, canRetry, onR
 function MessageList({ conversationId, thread, name, canSend }: { conversationId: string; thread: ThreadData; name: string; canSend: boolean }) {
   const { controller } = useMessagingSession();
   const myId = useMessaging((s) => s.userId) ?? "";
-  const pending = useMessaging((s) => s.outbox[conversationId] ?? NO_PENDING);
+  const outbox = useMessaging((s) => s.outbox[conversationId] ?? NO_PENDING);
+  // One already shown as sent is left out; if its call fails after all, it comes back with Retry.
+  const pending = useMemo(() => outbox.filter((p) => !(p.echoed && p.status === "sending")), [outbox]);
   const days = useMemo(() => groupThread(thread.messages, pending, myId), [thread.messages, pending, myId]);
 
   const scroller = useRef<HTMLDivElement>(null);
