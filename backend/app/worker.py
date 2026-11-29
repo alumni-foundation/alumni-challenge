@@ -11,6 +11,7 @@ blip, say) — separate from an individual event's own handler failing.
 """
 
 import logging
+import uuid
 from typing import Any
 
 from arq import cron
@@ -20,10 +21,12 @@ from app.core.config import get_settings
 from app.core.observability import init_sentry
 from app.infrastructure.database import all_models  # noqa: F401  (registers every model)
 from app.infrastructure.database.session import async_session_factory
+from app.infrastructure.push import build_sender
 from app.modules.domain_events import (
     handlers,  # noqa: F401 — import registers the @on(...) handlers
 )
 from app.modules.domain_events.service import drain_pending
+from app.modules.push.service import notify_new_message
 
 settings = get_settings()
 logger = logging.getLogger("worker")
@@ -59,6 +62,17 @@ async def expire_booking_holds(ctx: dict[str, Any]) -> int:
         return count
 
 
+async def send_message_push(ctx: dict[str, Any], message_id: str) -> int:
+    """Notifies the recipient's browsers about one message. Does nothing while push is off."""
+    sender = build_sender(settings)
+    if sender is None:
+        return 0
+    async with async_session_factory() as db:
+        count = await notify_new_message(db, uuid.UUID(message_id), sender)
+        await db.commit()
+        return count
+
+
 async def on_startup(ctx: dict[str, Any]) -> None:
     logger.info("worker_started")
 
@@ -68,7 +82,7 @@ async def on_shutdown(ctx: dict[str, Any]) -> None:
 
 
 class WorkerSettings:
-    functions = [drain_domain_events, expire_booking_holds]
+    functions = [drain_domain_events, expire_booking_holds, send_message_push]
     cron_jobs = [
         cron(drain_domain_events, second=set(range(0, 60, 5)), run_at_startup=True),
         cron(expire_booking_holds, second=0),

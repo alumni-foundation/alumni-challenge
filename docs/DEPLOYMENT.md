@@ -104,6 +104,9 @@ characters and not a placeholder, `STORAGE_BACKEND=r2` with all four storage set
 | `SMTP_USERNAME` | no | no | none | SMTP only. |
 | `SMTP_PASSWORD` | **yes** | no | none | SMTP only. |
 | `SMTP_STARTTLS` | no | no | `false` | SMTP only. |
+| `VAPID_PUBLIC_KEY` | no | for notifications | none | Web Push public key. All three `VAPID_` settings set turns notifications on; otherwise they are off and nothing else changes. Set them on **both the api and the worker**. |
+| `VAPID_PRIVATE_KEY` | **yes** | for notifications | none | Web Push private key. Make the pair once with `python -m app.cli generate-vapid-keys`. **Changing it cancels every subscription**: people must turn notifications on again. |
+| `VAPID_SUBJECT` | no | for notifications | none | `mailto:` an address you read, or an `https://` URL. The push services use it to reach you. |
 | `SENTRY_DSN` | **yes** | recommended | none | Empty means Sentry is off. Treat the DSN as a secret. |
 | `SENTRY_TRACES_SAMPLE_RATE` | no | no | `0.1` | Share of requests traced for performance (0 to 1). |
 | `SENTRY_RELEASE` | no | recommended | none | The image version, so errors show which deploy caused them. |
@@ -342,6 +345,7 @@ Without Docker, from `web/`: `npm ci`, then `npm run build`, then start with
 |---|---|---|---|
 | `API_URL` | **runtime**, on the server | **yes** in production (the server answers 503 to every API call without it) | The API's address with no path and no trailing slash, as the web server reaches it: `https://api.example.org` or an internal address such as `http://api:8000`. Change it and restart; no rebuild. |
 | `NEXT_PUBLIC_CONTACT_EMAIL` | **build time** (baked into the JavaScript) | no | Where "contact support" points. If unset, the contact page shows no address. Changing it needs a **rebuild** (`--build-arg`), not a restart. |
+| `ANDROID_CERT_SHA256` | **runtime**, on the server | no | SHA-256 fingerprints of the Android app's signing keys, comma-separated (upload key and Play's app-signing key), served at `/.well-known/assetlinks.json`. If unset the list is empty and the Android app shows a browser bar. See `android/README.md`. |
 | `PORT` | runtime | no | Default `3000`. |
 | `HOSTNAME` | runtime | no | Set to `0.0.0.0` in the image so the container is reachable. |
 | `NODE_ENV` | | no | Set to `production` by the image and by `npm run start`. |

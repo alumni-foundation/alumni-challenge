@@ -1,0 +1,16 @@
+# Signing keys never go in the repository.
+*.keystore
+*.jks
+*.pem
+*.p12
+signing.properties
+keystore.properties
+
+# Build output
+build/
+app/build/
+.gradle/
+local.properties
+*.apk
+*.aab
+*.idsig

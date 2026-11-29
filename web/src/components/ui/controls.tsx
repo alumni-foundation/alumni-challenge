@@ -5,7 +5,8 @@ import { useId, useRef, useState } from "react";
 import { cn } from "@/lib/utils";
 
 /** On/off switch with a visible label. */
-export function Switch({ checked, onChange, label, hint }: {
+export function Switch({ checked, onChange, label, hint, disabled = false }: {
+  disabled?: boolean;
   checked: boolean;
   onChange: (next: boolean) => void;
   label: string;
@@ -23,9 +24,10 @@ export function Switch({ checked, onChange, label, hint }: {
         type="button"
         role="switch"
         aria-checked={checked}
+        disabled={disabled}
         onClick={() => onChange(!checked)}
         className={cn(
-          "relative inline-flex h-7 w-12 shrink-0 items-center rounded-full transition-colors duration-200",
+          "relative inline-flex h-7 w-12 shrink-0 touch-manipulation select-none items-center rounded-full transition-[background-color,transform] duration-150 ease-out enabled:active:scale-[0.97] motion-reduce:transition-none disabled:cursor-not-allowed disabled:opacity-50",
           checked ? "bg-brand" : "bg-line-strong",
         )}
       >

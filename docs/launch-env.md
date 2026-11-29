@@ -43,6 +43,13 @@ broken (`backend/app/core/config.py`). Fix the variable; do not work around the 
 | `FRONTEND_URL` | The web app's address, **starting with `https://`** (checked at start), no trailing slash. Email links are built from it. |
 | `CORS_ALLOWED_ORIGINS` | Empty or unset allows every origin (`*`). A JSON list limits it, for example `["https://example.org"]`. |
 
+## Notifications (optional)
+
+| Variable | Rule |
+|---|---|
+| `VAPID_PUBLIC_KEY`, `VAPID_PRIVATE_KEY` | A Web Push key pair, made once with `python -m app.cli generate-vapid-keys` (not the development pair). The private key is secret. While any of the three is empty, notifications are off and nothing fails. Changing the pair cancels every subscription. |
+| `VAPID_SUBJECT` | `mailto:` an address you read, or an `https://` URL. |
+
 ## Behind a proxy and under load
 
 | Variable | Rule |
