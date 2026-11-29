@@ -16,13 +16,26 @@ from app.core.errors.exceptions import RateLimitedError
 from app.infrastructure.redis import get_redis_client
 
 
-async def hit(key: str, *, limit: int, window_seconds: int) -> None:
+async def hit(
+    key: str,
+    *,
+    limit: int,
+    window_seconds: int,
+    message: str = "Too many requests. Please try again later.",
+    tell_retry_after: bool = False,
+) -> None:
+    """`tell_retry_after` adds to the refusal how long until the window starts again."""
     redis = get_redis_client()
     current = await redis.incr(key)
     if current == 1:
         await redis.expire(key, window_seconds)
     if current > limit:
-        raise RateLimitedError("Too many requests. Please try again later.")
+        wait = None
+        if tell_retry_after:
+            left = await redis.ttl(key)
+            # Negative means no expiry or already gone; neither should happen for a live window.
+            wait = max(left, 1) if left >= 0 else window_seconds
+        raise RateLimitedError(message, retry_after_seconds=wait)
 
 
 def client_ip(request: Request) -> str:

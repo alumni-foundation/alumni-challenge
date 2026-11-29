@@ -6,6 +6,7 @@ import { Suspense, useState } from "react";
 import {
   Avatar, Button, ConfirmDialog, EmptyState, ErrorState, PageHeader, Skeleton, Tabs, useToast,
 } from "@/components/ui";
+import { MessageButton } from "@/components/messages/message-button";
 import { Row as BarRow, RowList } from "@/components/staff/rows";
 import { api } from "@/lib/api/client";
 import { friendlyError } from "@/lib/api/messages";
@@ -82,7 +83,13 @@ function ConnectionsView() {
   const actionsFor = (c: Connection): React.ReactNode => {
     switch (tab) {
       case "connected":
-        return <Button variant="secondary" size="sm" onClick={() => setRemoving(c)}>Remove</Button>;
+        return (
+          <>
+            {/* No name means the account is not available, so there is nobody to write to. */}
+            {c.other_full_name && <MessageButton userId={c.other_user_id} name={c.other_full_name} variant="dark" size="sm" />}
+            <Button variant="secondary" size="sm" onClick={() => setRemoving(c)}>Remove</Button>
+          </>
+        );
       case "received":
         return (
           <>

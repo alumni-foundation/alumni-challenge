@@ -5,7 +5,7 @@ from fastapi import FastAPI, Request
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
 
-from app.core.errors.exceptions import AppError
+from app.core.errors.exceptions import AppError, RateLimitedError
 
 logger = structlog.get_logger("errors")
 
@@ -39,10 +39,12 @@ def register_exception_handlers(app: FastAPI) -> None:
     async def app_error_handler(request: Request, exc: AppError) -> JSONResponse:
         if exc.status_code >= 500:
             logger.exception("unhandled_app_error", code=exc.code, path=request.url.path)
-        return JSONResponse(
-            status_code=exc.status_code,
-            content=_error_body(exc.code, exc.message),
-        )
+        content = _error_body(exc.code, exc.message)
+        headers: dict[str, str] = {}
+        if isinstance(exc, RateLimitedError) and exc.retry_after_seconds is not None:
+            content["error"]["retry_after_seconds"] = exc.retry_after_seconds
+            headers["Retry-After"] = str(exc.retry_after_seconds)
+        return JSONResponse(status_code=exc.status_code, content=content, headers=headers)
 
     @app.exception_handler(RequestValidationError)
     async def validation_error_handler(

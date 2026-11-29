@@ -6,13 +6,14 @@ import { useRouter, useSearchParams } from "next/navigation";
 import { Suspense, useRef, useState } from "react";
 import { Alert, Button, Field, Input, PasswordInput } from "@/components/ui";
 import { ApiError, api, authCall, safeNext } from "@/lib/api/client";
-import { SESSION_EXPIRED, loginErrorMessage } from "@/lib/api/messages";
+import { loginErrorMessage, loginNotice } from "@/lib/api/messages";
 import type { Membership } from "@/lib/api/types";
 import { landingFor } from "@/lib/roles";
 
 function LoginForm() {
   const params = useSearchParams();
   const next = safeNext(params.get("next"));
+  const notice = loginNotice(params.get("reason"));
   const router = useRouter();
   const qc = useQueryClient();
   const [email, setEmail] = useState("");
@@ -56,7 +57,7 @@ function LoginForm() {
         <h1 className="text-title">Welcome back</h1>
         <p className="mt-2 text-body text-ink">Sign in to your Alumni Challenge account.</p>
       </div>
-      {params.get("reason") === "expired" && !error && <Alert tone="info">{SESSION_EXPIRED} Please log in again.</Alert>}
+      {notice && !error && <Alert tone="info">{notice}</Alert>}
       {params.get("reset") === "1" && !error && <Alert tone="ok">Your password has been changed. Log in with the new one.</Alert>}
       {error && <Alert>{error}</Alert>}
       <Field label="Email" htmlFor="email" error={missing.email}>

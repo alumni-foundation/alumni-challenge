@@ -74,7 +74,11 @@ def needs_rehash(password_hash: str) -> bool:
     return _hasher.check_needs_rehash(password_hash)
 
 
-def create_access_token(user_id: uuid.UUID) -> str:
+def create_access_token(user_id: uuid.UUID, session_id: uuid.UUID | None = None) -> str:
+    """
+    `session_id` names the sign-in the token belongs to (the `sid` claim), so that a long-lived
+    connection can notice when that session is ended.
+    """
     now = datetime.now(UTC)
     payload: dict[str, Any] = {
         "sub": str(user_id),
@@ -82,6 +86,8 @@ def create_access_token(user_id: uuid.UUID) -> str:
         "iat": now,
         "exp": now + timedelta(minutes=settings.access_token_expire_minutes),
     }
+    if session_id is not None:
+        payload["sid"] = str(session_id)
     return jwt.encode(
         payload, settings.secret_key.get_secret_value(), algorithm=settings.jwt_algorithm
     )
@@ -89,7 +95,17 @@ def create_access_token(user_id: uuid.UUID) -> str:
 
 def decode_access_token(token: str) -> uuid.UUID:
     """Raises jwt exceptions on failure — caller maps them to UnauthorizedError."""
-    payload = jwt.decode(
+    return uuid.UUID(_access_claims(token)["sub"])
+
+
+def access_token_session_id(token: str) -> uuid.UUID | None:
+    """The session the token was issued for, or None if it names none. Raises like decoding."""
+    sid = _access_claims(token).get("sid")
+    return uuid.UUID(sid) if sid else None
+
+
+def _access_claims(token: str) -> dict[str, Any]:
+    payload: dict[str, Any] = jwt.decode(
         token,
         settings.secret_key.get_secret_value(),
         algorithms=[settings.jwt_algorithm],
@@ -97,7 +113,7 @@ def decode_access_token(token: str) -> uuid.UUID:
     )
     if payload.get("type") != "access":
         raise jwt.InvalidTokenError("Not an access token")
-    return uuid.UUID(payload["sub"])
+    return payload
 
 
 def generate_refresh_token() -> str:

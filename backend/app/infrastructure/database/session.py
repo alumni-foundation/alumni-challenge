@@ -1,4 +1,5 @@
-from collections.abc import AsyncGenerator
+from collections.abc import AsyncGenerator, Callable
+from contextlib import AbstractAsyncContextManager
 
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_async_engine
 from sqlalchemy.orm import DeclarativeBase
@@ -17,6 +18,9 @@ engine = create_async_engine(
     max_overflow=settings.database_max_overflow,
     pool_pre_ping=True,  # detects dead connections instead of failing requests on them
     echo=settings.debug,
+    # Keeps bound values (message text, password hashes, addresses) out of SQL logging and out
+    # of the text of database errors, which end up in application logs.
+    hide_parameters=True,
 )
 
 async_session_factory = async_sessionmaker(
@@ -34,6 +38,17 @@ async def get_db_session() -> AsyncGenerator[AsyncSession, None]:
     """FastAPI dependency — yields a session, always closed after the request."""
     async with async_session_factory() as session:
         yield session
+
+
+SessionFactory = Callable[[], AbstractAsyncContextManager[AsyncSession]]
+
+
+def get_session_factory() -> SessionFactory:
+    """
+    FastAPI dependency for code that must not hold a session for a whole request, such as an
+    event stream: it opens one with `async with` only while it needs it.
+    """
+    return async_session_factory
 
 
 async def check_database_connection() -> bool:

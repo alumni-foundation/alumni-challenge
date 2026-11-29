@@ -1,10 +1,16 @@
 import uuid
 from datetime import UTC, datetime
+from typing import TYPE_CHECKING
 
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.core.errors.exceptions import ConflictError, NotFoundError, ValidationError
+from app.core.errors.exceptions import (
+    ConflictError,
+    ForbiddenError,
+    NotFoundError,
+    ValidationError,
+)
 from app.modules.alumni.models import AlumniProfile
 from app.modules.audit import service as audit_service
 from app.modules.moderation.models import (
@@ -13,6 +19,9 @@ from app.modules.moderation.models import (
     ReportStatus,
     ReportTargetType,
 )
+
+if TYPE_CHECKING:
+    from app.modules.messaging.schemas import ReportedMessageResponse
 
 _CLOSED_STATUSES = (ReportStatus.RESOLVED, ReportStatus.DISMISSED)
 
@@ -29,8 +38,13 @@ async def file_report(
     if not reason:
         raise ValidationError("A reason is required.")
 
-    # Only profiles exist today. Messages and content are not built yet, so those target
-    # types pass through unchecked until their modules exist.
+    # Content is not built yet, so that target type passes through unchecked until its module
+    # exists.
+    if target_type == ReportTargetType.MESSAGE:
+        # Local import: messaging reads profiles, and alumni reads this module.
+        from app.modules.messaging.service import check_reportable
+
+        await check_reportable(db, message_id=target_id, reporter_user_id=reporter_user_id)
     if target_type == ReportTargetType.PROFILE:
         profile = await db.get(AlumniProfile, target_id)
         if profile is None:
@@ -103,6 +117,36 @@ async def review_report(
         },
     )
     return report
+
+
+async def view_reported_message(
+    db: AsyncSession, *, report_id: uuid.UUID, reviewer_user_id: uuid.UUID
+) -> "ReportedMessageResponse":
+    """
+    The one message a report is about, and its sender: never the thread around it. Only while
+    the report is open or being reviewed, decided on every read, and every read is audited
+    (without the text).
+    """
+    from app.modules.messaging.service import get_reported_message
+
+    report = await db.get(Report, report_id)
+    if report is None or report.target_type != ReportTargetType.MESSAGE:
+        raise NotFoundError("Report not found.")
+    if report.status not in ACTIVE_REPORT_STATUSES:
+        raise ForbiddenError(
+            "This report is closed, so the message can no longer be opened.",
+            code="report_closed",
+        )
+    response = await get_reported_message(db, report_id=report.id, message_id=report.target_id)
+    await audit_service.record(
+        db,
+        actor_user_id=reviewer_user_id,
+        action="report.message_view",
+        target_type="message",
+        target_id=response.message_id,
+        context={"report_id": str(report.id), "sender_user_id": str(response.sender.user_id)},
+    )
+    return response
 
 
 async def has_active_report(
