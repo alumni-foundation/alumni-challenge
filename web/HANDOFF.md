@@ -216,9 +216,14 @@ The reference images the user gave are in the same parent folder (`landing page.
   `app/providers.tsx`; `AppShell` starts the connection for the signed-in person and both sign-out buttons close it.
 - **Sending**: one `Idempotency-Key` per message, kept with it until the server confirms it. Unsent messages and drafts are kept in
   `sessionStorage` for the tab and removed at sign-out.
-- **For the badge**: `useUnreadMessages()` already holds the total from the live connection.
-- **API gaps**: there is no `GET /conversations/{id}` (a thread opened by its address is looked for in the paged list); no reason
-  for `can_send: false` and no deleted flag on a message (both are inferred); no `Retry-After` on 429; and your own other tabs get
-  no `message.created` for what you send, so they catch up at the next reconnect or reload.
+- **Badge**: `MessagesLink` shows `useUnreadMessages()`, hidden at 0, "99+" above 99. The admin dashboards draw their own
+  header on wide screens, without this link.
+- **Message buttons** (`message-button.tsx`): only for accepted connections, on profiles, the connections list and
+  directory cards. Calls `POST /conversations` and opens the thread.
+- **A thread** reads its conversation with `GET /conversations/{id}`; one the loaded list does not hold is kept in `opened`.
+  `read_only_reason` chooses the line shown in place of the send box.
+- **Delete and report** (`message-actions.tsx`): a menu on each message. Reported ids are remembered for the tab, so after
+  signing in again the API's 409 is what says "already reported".
+- **Not done**: the profile endpoint does no block filtering, so someone you blocked can still open your profile.
 - **Component tests** are `*.test.tsx` with `// @vitest-environment jsdom` on the first line. `bun.lock` was not updated.
 

@@ -1,5 +1,5 @@
 /** Words, dates and grouping for the messages screens. Dates are Nairobi dates, as elsewhere in the app. */
-import type { Connection, Conversation, Message } from "@/lib/api/types";
+import type { Conversation, Message } from "@/lib/api/types";
 import type { Pending } from "./state";
 
 export const BODY_MAX = 2000;
@@ -65,13 +65,21 @@ export function groupThread(messages: Message[], pending: Pending[], myId: strin
   return days;
 }
 
-/** Why a message did not go, in a few plain words. */
-export function sendProblem(error: Pending["error"]): string {
+/** "1 second", "42 seconds", "3 minutes": rounded up, so that waiting that long is enough. */
+export function waitText(seconds: number): string {
+  const [n, unit] = seconds < 60 ? [Math.max(1, Math.ceil(seconds)), "second"] : [Math.ceil(seconds / 60), "minute"];
+  return `${n} ${unit}${n === 1 ? "" : "s"}`;
+}
+
+/** Why a message did not go, in a few plain words. `waited` is true once a rate limit's wait is over. */
+export function sendProblem(error: Pending["error"], waited = false): string {
   switch (error?.code) {
     case "not_connected": return "Not sent. You’re no longer connected.";
     case "conversation_read_only": return "Not sent. You can’t send messages here any more.";
     case "blocked_by_you": return "Not sent. You’ve blocked this person.";
-    case "rate_limited": return "Not sent. You’re sending too fast. Try again in about a minute.";
+    case "rate_limited":
+      if (waited) return "Not sent. You can try again now.";
+      return `Not sent. You’re sending too fast. Try again in ${error.retryAfter ? waitText(error.retryAfter) : "about a minute"}.`;
     case "network": return "Not sent. Check your connection.";
     case "interrupted": return "Not confirmed. Retry to make sure it went.";
     case "validation_error": return "Not sent. This message can’t be sent as written.";
@@ -79,15 +87,13 @@ export function sendProblem(error: Pending["error"]): string {
   }
 }
 
-/**
- * The one line that replaces the send box. The API only says that sending is off, so the reason comes from what else is
- * known. A block by the other person reads the same as a connection that ended: it is not announced.
- */
-export function readOnlyReason(conversation: Conversation, blockedByMe: Connection[]): string {
-  if (conversation.other_full_name === DELETED_ACCOUNT) return "This account was deleted, so you can’t send messages here.";
-  if (blockedByMe.some((c) => c.other_user_id === conversation.other_user_id)) return "You’ve blocked this person, so you can’t send messages here.";
-  if (conversation.other_full_name === null && conversation.other_profile_id === null) {
-    return "This account isn’t available, so you can’t send messages here.";
+/** The one line that replaces the send box. */
+export function readOnlyReason(reason: Conversation["read_only_reason"]): string {
+  switch (reason) {
+    case "blocked_by_you": return "You’ve blocked this person, so you can’t send messages here.";
+    case "connection_ended": return "You’re no longer connected, so you can’t send messages here.";
+    case "unavailable": return "This person isn’t available, so you can’t send messages here.";
+    // A send was just refused and the reason is still on its way.
+    default: return "You can’t send messages here any more.";
   }
-  return "You’re no longer connected, so you can’t send messages here.";
 }

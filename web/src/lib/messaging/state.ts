@@ -35,13 +35,17 @@ export type Pending = {
   body: string;
   createdAt: string;
   status: "sending" | "failed";
-  error?: { code: string; message: string };
+  error?: { code: string; message: string; retryAfter?: number; retryAt?: number };
   /** The message has already been announced to us, while the call that sent it is still open. */
   echoed?: boolean;
 };
 
 export type MessagingState = {
   userId: string | null;
+  /** Conversations opened by their id that the loaded list does not hold. */
+  opened: Record<string, Conversation>;
+  /** Messages I have reported, so that they are not offered for reporting again. */
+  reported: Record<string, true>;
   conversations: { status: Status; items: Conversation[]; total: number | null; loadingMore: boolean };
   threads: Record<string, Thread>;
   outbox: Record<string, Pending[]>;
@@ -52,6 +56,8 @@ export type MessagingState = {
 export const emptyState = (userId: string | null = null): MessagingState => ({
   userId,
   conversations: { status: "idle", items: [], total: null, loadingMore: false },
+  opened: {},
+  reported: {},
   threads: {},
   outbox: {},
   drafts: {},
@@ -167,8 +173,19 @@ export function bumpConversation(items: Conversation[], m: Message, countUnread:
 
 export const patchConversation = (state: MessagingState, id: string, patch: Partial<Conversation>): MessagingState => ({
   ...state,
+  opened: state.opened[id] ? { ...state.opened, [id]: { ...state.opened[id], ...patch } } : state.opened,
   conversations: { ...state.conversations, items: state.conversations.items.map((c) => (c.id === id ? { ...c, ...patch } : c)) },
 });
+
+export const findIn = (state: MessagingState, id: string): Conversation | undefined =>
+  state.conversations.items.find((c) => c.id === id) ?? state.opened[id];
+
+/** Stores one conversation as just read. It joins the list only if it is already there, so that paging stays right. */
+export function keepConversation(state: MessagingState, row: Conversation): MessagingState {
+  const { items } = state.conversations;
+  if (!items.some((c) => c.id === row.id)) return { ...state, opened: { ...state.opened, [row.id]: row } };
+  return { ...state, conversations: { ...state.conversations, items: mergeConversations(items, [row]) } };
+}
 
 export const setThread = (state: MessagingState, id: string, thread: Thread): MessagingState => ({
   ...state,
