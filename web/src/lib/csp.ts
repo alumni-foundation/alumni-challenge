@@ -14,6 +14,8 @@ export function buildCsp(nonce: string, opts: { dev: boolean; https: boolean }):
     "img-src 'self' data: blob:",
     "font-src 'self'",
     "connect-src 'self'",
+    // The service worker. Said outright: otherwise browsers fall back to script-src, where 'strict-dynamic' ignores 'self'.
+    "worker-src 'self'",
     "object-src 'none'",
     "base-uri 'self'",
     "form-action 'self'",
