@@ -30,6 +30,8 @@ async function handler(req: NextRequest, ctx: { params: Promise<{ path: string[]
       method: req.method,
       headers: {
         ...visitor,
+        // So a notification subscription can be listed by the browser it belongs to.
+        ...(joined === "push/subscriptions" ? { "user-agent": req.headers.get("user-agent") ?? "" } : {}),
         authorization: `Bearer ${token}`,
         ...(idempotencyKey ? { "idempotency-key": idempotencyKey } : {}),
         ...(body ? { "content-type": multipart ? contentType : "application/json" } : {}),

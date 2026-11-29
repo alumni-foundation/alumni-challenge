@@ -129,6 +129,39 @@ async def _send_state(db: AsyncSession, user_id: uuid.UUID, other_id: uuid.UUID)
     return _judge(rows, user_id=user_id, other_status=other_status)
 
 
+async def may_deliver(db: AsyncSession, *, sender_id: uuid.UUID, recipient_id: uuid.UUID) -> bool:
+    """
+    Whether the other person may be told about a message now: both accounts active, an accepted
+    connection and no block either way, so the thread is writable.
+    """
+    if sender_id == recipient_id:
+        return False
+    rows = list(
+        (
+            await db.scalars(
+                select(Connection)
+                .where(
+                    (
+                        (Connection.requester_id == sender_id)
+                        & (Connection.addressee_id == recipient_id)
+                    )
+                    | (
+                        (Connection.requester_id == recipient_id)
+                        & (Connection.addressee_id == sender_id)
+                    )
+                )
+                .execution_options(populate_existing=True)
+            )
+        ).all()
+    )
+    statuses = (
+        await db.scalars(select(User.status).where(User.id.in_((sender_id, recipient_id))))
+    ).all()
+    if len(statuses) != 2 or any(s != UserStatus.ACTIVE for s in statuses):
+        return False
+    return _judge(rows, user_id=sender_id, other_status=UserStatus.ACTIVE).can_send
+
+
 # ------------------------------------------------------------------------------ membership
 
 

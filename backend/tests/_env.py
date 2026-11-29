@@ -64,6 +64,9 @@ def configure_test_environment() -> None:
     os.environ["MAIL_BACKEND"] = "logging"
     os.environ["STORAGE_BACKEND"] = "local"
     os.environ["ENVIRONMENT"] = "development"
+    # Push is off unless a test turns it on, so no test can reach a real push service.
+    for name in ("VAPID_PUBLIC_KEY", "VAPID_PRIVATE_KEY", "VAPID_SUBJECT"):
+        os.environ[name] = ""
 
 
 configure_test_environment()

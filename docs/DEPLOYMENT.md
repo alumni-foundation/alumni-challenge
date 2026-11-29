@@ -100,6 +100,9 @@ characters and not a placeholder, `STORAGE_BACKEND=r2` with all four storage set
 | `SMTP_USERNAME` | no | no | none | SMTP only. |
 | `SMTP_PASSWORD` | **yes** | no | none | SMTP only. |
 | `SMTP_STARTTLS` | no | no | `false` | SMTP only. |
+| `VAPID_PUBLIC_KEY` | no | for notifications | none | Web Push public key. All three `VAPID_` settings set turns notifications on; otherwise they are off and nothing else changes. Set them on **both the api and the worker**. |
+| `VAPID_PRIVATE_KEY` | **yes** | for notifications | none | Web Push private key. Make the pair once with `python -m app.cli generate-vapid-keys`. **Changing it cancels every subscription**: people must turn notifications on again. |
+| `VAPID_SUBJECT` | no | for notifications | none | `mailto:` an address you read, or an `https://` URL. The push services use it to reach you. |
 | `SENTRY_DSN` | **yes** | recommended | none | Empty means Sentry is off. Treat the DSN as a secret. |
 | `SENTRY_TRACES_SAMPLE_RATE` | no | no | `0.1` | Share of requests traced for performance (0 to 1). |
 | `SENTRY_RELEASE` | no | recommended | none | The image version, so errors show which deploy caused them. |

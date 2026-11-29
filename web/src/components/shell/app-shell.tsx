@@ -12,6 +12,7 @@ import { useLiveSession, useMessagingSession } from "@/lib/messaging/react";
 import { navGroupsFor, type NavGroup, type NavItem } from "@/lib/nav";
 import { topRoleLabel } from "@/lib/roles";
 import { promptInstall } from "@/lib/pwa/install";
+import { forgetPushOnSignOut, syncPush } from "@/lib/pwa/push";
 import { cn } from "@/lib/utils";
 import { Avatar, Dialog } from "@/components/ui";
 import { Icon3D } from "@/components/ui/icon3d";
@@ -53,6 +54,8 @@ function useSignOut() {
   return async () => {
     // First, so that the live connection is closed and unsent text is gone whatever the server answers.
     messaging.signOut();
+    // While still signed in, so the server can be told.
+    await forgetPushOnSignOut();
     try {
       await authCall("logout");
     } finally {
@@ -385,7 +388,12 @@ export function AppShell({ profile, sidebar, children }: { profile: Profile | nu
   // The saved choice comes from a cookie, so the server draws the right width. With no choice yet, CSS decides by
   // screen width (collapsed under 1280px, expanded from 1280px) and the toggle starts from the same rule.
   const [pref, setPref] = useState(sidebar);
-  useLiveSession(useMe().data?.id);
+  const userId = useMe().data?.id;
+  useLiveSession(userId);
+  useEffect(() => {
+    // A failure only means no notifications until the next visit; Settings shows the real state.
+    if (userId) void syncPush(userId).catch(() => {});
+  }, [userId]);
   const wide = useWide();
   const expanded = pref ? pref === "expanded" : wide;
   function toggle() {

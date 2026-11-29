@@ -3,6 +3,7 @@ Operator commands. Run inside the API container:
 
     docker compose exec api uv run python -m app.cli create-super-admin you@example.com
     docker compose exec api uv run python -m app.cli seed-demo
+    docker compose exec api uv run python -m app.cli generate-vapid-keys
 
 create-super-admin is the only way to create the first administrator: there is
 deliberately no public endpoint that can grant platform roles.
@@ -14,11 +15,14 @@ It refuses to run anywhere except ENVIRONMENT=development.
 
 import argparse
 import asyncio
+import base64
 import getpass
 import secrets
 import sys
 from datetime import UTC, datetime
 
+from cryptography.hazmat.primitives import serialization
+from cryptography.hazmat.primitives.asymmetric import ec
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -119,6 +123,23 @@ async def _seed_demo(*, reset_passwords: bool) -> int:
     return 0
 
 
+def _generate_vapid_keys() -> int:
+    """A new Web Push key pair, printed once and stored nowhere."""
+    key = ec.generate_private_key(ec.SECP256R1())
+    public = key.public_key().public_bytes(
+        serialization.Encoding.X962, serialization.PublicFormat.UncompressedPoint
+    )
+    private = key.private_numbers().private_value.to_bytes(32, "big")
+
+    def b64(raw: bytes) -> str:
+        return base64.urlsafe_b64encode(raw).rstrip(b"=").decode()
+
+    print(f"VAPID_PUBLIC_KEY={b64(public)}")
+    print(f"VAPID_PRIVATE_KEY={b64(private)}")
+    print("VAPID_SUBJECT=mailto:<an address you read>")
+    return 0
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(prog="app.cli")
     sub = parser.add_subparsers(dest="command", required=True)
@@ -133,7 +154,10 @@ def main() -> int:
         action="store_true",
         help="Give every existing demo account a new password (printed once)",
     )
+    sub.add_parser("generate-vapid-keys", help="Print a new Web Push key pair")
     args = parser.parse_args()
+    if args.command == "generate-vapid-keys":
+        return _generate_vapid_keys()
 
     async def run() -> int:
         try:
