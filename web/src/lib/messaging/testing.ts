@@ -37,6 +37,10 @@ export const conversation = (id = "c1", n = 1, over: Partial<Conversation> = {})
 export function fakeApi() {
   return {
     conversations: vi.fn<MessagingApi["conversations"]>(async () => ({ items: [conversation()], total: 1 })),
+    conversation: vi.fn<MessagingApi["conversation"]>(async (id) => conversation(id)),
+    start: vi.fn<MessagingApi["start"]>(async () => conversation()),
+    remove: vi.fn<MessagingApi["remove"]>(async () => undefined),
+    report: vi.fn<MessagingApi["report"]>(async () => undefined),
     messages: vi.fn<MessagingApi["messages"]>(async () => [message(1)]),
     send: vi.fn<MessagingApi["send"]>(async (id, body) => message(100, { conversation_id: id, sender_id: ME, body })),
     markRead: vi.fn<MessagingApi["markRead"]>(async () => undefined),

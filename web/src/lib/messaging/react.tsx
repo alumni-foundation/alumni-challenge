@@ -16,6 +16,10 @@ import { emptyState, type MessagingState } from "./state";
 
 export const messagingApi: MessagingApi = {
   conversations: (limit, offset) => apiPage<Conversation>(`conversations?limit=${limit}&offset=${offset}`),
+  conversation: (id) => api<Conversation>(`conversations/${encodeURIComponent(id)}`),
+  start: (userId) => api<Conversation>("conversations", { method: "POST", body: { user_id: userId } }),
+  remove: (id) => api(`messages/${encodeURIComponent(id)}`, { method: "DELETE" }),
+  report: (id, reason) => api("reports", { method: "POST", body: { target_type: "message", target_id: id, reason } }),
   messages: (id, q) => {
     const params = new URLSearchParams({ limit: String(q.limit), ...(q.before ? { before: q.before } : {}) });
     return api<Message[]>(`conversations/${encodeURIComponent(id)}/messages?${params}`);
@@ -50,7 +54,7 @@ function createSession(queryClient: QueryClient): MessagingSession {
       setItem: (k, v) => window.sessionStorage.setItem(k, v),
       removeItem: (k) => window.sessionStorage.removeItem(k),
     },
-    // Why a thread turned read-only comes from these two lists.
+    // A refused send means these two lists are out of date.
     onRefused: () => {
       void queryClient.invalidateQueries({ queryKey: ["blocked"] });
       void queryClient.invalidateQueries({ queryKey: ["connections"] });

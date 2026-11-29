@@ -4,11 +4,14 @@ export class ApiError extends Error {
   status: number;
   code: string;
   details: FieldIssue[];
-  constructor(status: number, code: string, message: string, details: FieldIssue[] = []) {
+  /** Seconds to wait before trying again, when the API says (429). */
+  retryAfter?: number;
+  constructor(status: number, code: string, message: string, details: FieldIssue[] = [], retryAfter?: number) {
     super(message);
     this.status = status;
     this.code = code;
     this.details = details;
+    this.retryAfter = retryAfter;
   }
   /** Maps validation issues to { fieldName: message } for inline form errors. */
   fieldErrors(): Record<string, string> {
@@ -32,13 +35,14 @@ async function parse(res: Response): Promise<unknown> {
 }
 
 function toError(res: Response, data: unknown): ApiError {
-  const err = (data as { error?: { code?: string; message?: string; details?: unknown } } | null)?.error;
+  const err = (data as { error?: { code?: string; message?: string; details?: unknown; retry_after_seconds?: unknown } } | null)?.error;
   const details = Array.isArray(err?.details) ? (err.details as FieldIssue[]) : [];
   return new ApiError(
     res.status,
     err?.code ?? "error",
     err?.message ?? "Something went wrong. Please try again.",
     details,
+    typeof err?.retry_after_seconds === "number" ? err.retry_after_seconds : undefined,
   );
 }
 

@@ -90,6 +90,7 @@ describe("sending", () => {
   it.each(["conversation_read_only", "blocked_by_you", "not_connected"])("turns the thread read-only after %s and keeps the text", async (code) => {
     const api = fakeApi();
     api.send.mockRejectedValue(fail(403, code));
+    api.conversation.mockResolvedValue(conversation("c1", 1, { can_send: false, read_only_reason: "connection_ended" }));
     api.conversations.mockResolvedValue({ items: [conversation("c1", 1, { can_send: false })], total: 1 });
     const { controller } = await opened(api);
     await controller.send("c1", "Hello");
@@ -202,11 +203,14 @@ describe("live updates", () => {
     expect(controller.getState().threads.c1.messages).toHaveLength(2);
   });
 
-  it("finds a conversation opened by its address on a later page of the list", async () => {
+  it("reads a conversation opened by its address without adding it to the list", async () => {
     const api = fakeApi();
-    api.conversations.mockImplementation(async (_limit, offset) => ({ items: [conversation(offset ? "old" : "c1", offset ? 1 : 2)], total: 2 }));
     const { controller } = makeController(api);
-    await controller.findConversation("old");
-    expect(controller.getState().conversations.items.map((c) => c.id)).toContain("old");
+    await controller.loadConversations();
+    expect(await controller.findConversation("old")).toBe("found");
+    expect(controller.getState().opened.old.id).toBe("old");
+    expect(controller.getState().conversations.items.map((c) => c.id)).toEqual(["c1"]);
+    api.conversation.mockRejectedValue(fail(404, "not_found"));
+    expect(await controller.findConversation("gone")).toBe("missing");
   });
 });

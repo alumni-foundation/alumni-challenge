@@ -13,7 +13,7 @@ import {
   emptyThread,
   mergeConversations,
   mergeMessages,
-  patchConversation,
+  keepConversation, patchConversation,
   setThread,
   type LiveEvent,
   type MessagingState,
@@ -31,6 +31,11 @@ const IN_PROGRESS_TRIES = 20;
 
 export type MessagingApi = {
   conversations: (limit: number, offset: number) => Promise<{ items: Conversation[]; total: number | null }>;
+  conversation: (conversationId: string) => Promise<Conversation>;
+  /** The conversation with this person, made if there is none yet. */
+  start: (userId: string) => Promise<Conversation>;
+  remove: (messageId: string) => Promise<unknown>;
+  report: (messageId: string, reason: string) => Promise<unknown>;
   messages: (conversationId: string, q: { limit: number; before?: string }) => Promise<Message[]>;
   send: (conversationId: string, body: string, idempotencyKey: string) => Promise<Message>;
   markRead: (conversationId: string) => Promise<unknown>;
@@ -80,7 +85,7 @@ export class MessagingController {
 
   private set(next: MessagingState) {
     if (next === this.state) return;
-    const unsent = next.outbox !== this.state.outbox || next.drafts !== this.state.drafts;
+    const unsent = next.outbox !== this.state.outbox || next.drafts !== this.state.drafts || next.reported !== this.state.reported;
     this.state = next;
     if (unsent) this.save();
     for (const listener of this.listeners) listener();
@@ -112,10 +117,10 @@ export class MessagingController {
   }
 
   private save() {
-    const { userId, outbox, drafts } = this.state;
+    const { userId, outbox, drafts, reported } = this.state;
     if (!userId) return;
     try {
-      this.options.storage?.setItem(storageKey(userId), JSON.stringify({ outbox, drafts }));
+      this.options.storage?.setItem(storageKey(userId), JSON.stringify({ outbox, drafts, reported }));
     } catch {
       // Full or blocked storage only costs surviving a reload.
     }
@@ -123,7 +128,7 @@ export class MessagingController {
 
   private restore(userId: string): Partial<MessagingState> {
     try {
-      const saved = JSON.parse(this.options.storage?.getItem(storageKey(userId)) ?? "null") as Pick<MessagingState, "outbox" | "drafts"> | null;
+      const saved = JSON.parse(this.options.storage?.getItem(storageKey(userId)) ?? "null") as Partial<Pick<MessagingState, "outbox" | "drafts" | "reported">> | null;
       if (!saved) return {};
       // Whatever was still on its way when the page went is unknown now. Retry, with its key, settles it.
       const outbox = Object.fromEntries(
@@ -132,7 +137,7 @@ export class MessagingController {
           list.map((p): Pending => (p.status === "sending" ? { ...p, status: "failed", error: { code: "interrupted", message: "" } } : p)),
         ]),
       );
-      return { outbox, drafts: saved.drafts ?? {} };
+      return { outbox, drafts: saved.drafts ?? {}, reported: saved.reported ?? {} };
     } catch {
       return {};
     }
@@ -182,12 +187,51 @@ export class MessagingController {
     }
   }
 
-  /** The API has no "one conversation" call, so a thread opened by its address is looked for in the list. */
-  async findConversation(id: string): Promise<void> {
+  /** Reads one conversation, for a thread opened by its address and to see whether it can still be written to. */
+  async findConversation(id: string): Promise<"found" | "missing" | "error"> {
     const session = this.session;
-    const has = () => this.state.conversations.items.some((c) => c.id === id);
-    if (!has()) await this.loadConversations();
-    while (session === this.session && !has() && (await this.loadMoreConversations()));
+    try {
+      const row = await this.options.api.conversation(id);
+      if (session === this.session) this.set(keepConversation(this.state, row));
+      return "found";
+    } catch (e) {
+      // 422: the address does not hold an id.
+      return e instanceof ApiError && (e.status === 404 || e.status === 422) ? "missing" : "error";
+    }
+  }
+
+  /** The id of the conversation with this person. */
+  async startConversation(userId: string): Promise<string> {
+    const session = this.session;
+    const row = await this.options.api.start(userId);
+    if (session === this.session) {
+      this.set(keepConversation(this.state, row));
+      if (this.state.conversations.status === "ready") void this.loadConversations();
+    }
+    return row.id;
+  }
+
+  /* ---- Deleting and reporting -------------------------------------------------------------- */
+
+  async deleteMessage(conversationId: string, messageId: string): Promise<void> {
+    const session = this.session;
+    await this.options.api.remove(messageId);
+    if (session !== this.session) return;
+    // The same change the live event makes, without waiting for it.
+    this.receive({ type: "message.deleted", data: { conversation_id: conversationId, message_id: messageId } });
+  }
+
+  async report(messageId: string, reason: string): Promise<"sent" | "already"> {
+    const session = this.session;
+    let outcome: "sent" | "already" = "sent";
+    try {
+      await this.options.api.report(messageId, reason);
+    } catch (e) {
+      if (!(e instanceof ApiError && e.status === 409)) throw e;
+      outcome = "already";
+    }
+    if (session === this.session) this.set({ ...this.state, reported: { ...this.state.reported, [messageId]: true } });
+    return outcome;
   }
 
   async refreshUnread(): Promise<void> {
@@ -343,11 +387,13 @@ export class MessagingController {
           if (session !== this.session) return;
           continue;
         }
-        this.updatePending(id, key, { status: "failed", error: { code, message: e instanceof ApiError ? e.message : "" } });
+        const retryAfter = e instanceof ApiError ? e.retryAfter : undefined;
+        const retryAt = retryAfter ? (this.options.now?.() ?? new Date()).getTime() + retryAfter * 1000 : undefined;
+        this.updatePending(id, key, { status: "failed", error: { code, message: e instanceof ApiError ? e.message : "", retryAfter, retryAt } });
         if (READ_ONLY_CODES.has(code)) {
-          this.set(patchConversation(this.state, id, { can_send: false }));
+          this.set(patchConversation(this.state, id, { can_send: false, read_only_reason: null }));
           this.options.onRefused?.();
-          void this.loadConversations();
+          void this.findConversation(id);
         }
         return;
       }
@@ -416,6 +462,7 @@ export class MessagingController {
     // Threads that are not on screen are read afresh when next opened.
     const open = this.active && this.state.threads[this.active];
     this.set({ ...this.state, threads: open ? { [this.active as string]: open } : {} });
-    await Promise.all([this.loadConversations(), this.refreshUnread(), this.active ? this.openThread(this.active) : undefined]);
+    const id = this.active;
+    await Promise.all([this.loadConversations(), this.refreshUnread(), ...(id ? [this.openThread(id), this.findConversation(id)] : [])]);
   }
 }

@@ -1,7 +1,7 @@
 import { cn } from "@/lib/utils";
 
 /** The red count (or small dot) that sits on a corner of an icon button. Decorative: the button's label carries the number. */
-export function CountBadge({ count, dot = false, className }: { count?: number; dot?: boolean; className?: string }) {
+export function CountBadge({ count, dot = false, max = 9, className }: { count?: number; dot?: boolean; max?: number; className?: string }) {
   if (!dot && !count) return null;
   return (
     <span
@@ -12,7 +12,7 @@ export function CountBadge({ count, dot = false, className }: { count?: number; 
         className,
       )}
     >
-      {dot ? null : count && count > 9 ? "9+" : count}
+      {dot ? null : count && count > max ? `${max}+` : count}
     </span>
   );
 }

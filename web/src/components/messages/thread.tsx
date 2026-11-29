@@ -4,13 +4,13 @@ import { AlertCircle, ArrowDown, ArrowLeft, RotateCw } from "lucide-react";
 import Link from "next/link";
 import { Fragment, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { Button, LinkButton, Skeleton } from "@/components/ui";
-import { useBlocked } from "@/lib/api/hooks";
 import type { Conversation } from "@/lib/api/types";
-import { clockTime, DELETED_ACCOUNT, groupThread, readOnlyReason, sendProblem, type Item } from "@/lib/messaging/format";
+import { clockTime, groupThread, readOnlyReason, sendProblem, type Item } from "@/lib/messaging/format";
 import { useMessaging, useMessagingSession } from "@/lib/messaging/react";
-import { DELETED_TEXT, isSeen, type Pending, type Thread as ThreadData } from "@/lib/messaging/state";
+import { DELETED_TEXT, findIn, isSeen, type Pending, type Thread as ThreadData } from "@/lib/messaging/state";
 import { cn } from "@/lib/utils";
 import { Composer } from "./composer";
+import { MessageDialogs, MessageMenu, type MessageAction } from "./message-actions";
 import { PersonAvatar, UNNAMED } from "./person";
 
 const NO_PENDING: Pending[] = [];
@@ -31,9 +31,29 @@ type BubbleProps = {
   receipt: string | null;
   canRetry: boolean;
   onRetry: (key: string) => void;
+  reported: boolean;
+  onAction: (action: MessageAction) => void;
 };
 
-function Bubble({ item, mine, first, last, from, arrived, receipt, canRetry, onRetry }: BubbleProps) {
+/** Why it failed. For a rate limit, says so again once the wait is over. */
+function Problem({ error }: { error: Pending["error"] }) {
+  const retryAt = error?.retryAt;
+  // Which wait has ended, so that a later refusal starts over.
+  const [ended, setEnded] = useState<number>();
+  useEffect(() => {
+    if (!retryAt) return;
+    const timer = setTimeout(() => setEnded(retryAt), Math.max(0, retryAt - Date.now()));
+    return () => clearTimeout(timer);
+  }, [retryAt]);
+  return (
+    <p role="alert" className="flex min-w-0 items-center gap-1">
+      <AlertCircle className="size-3.5 shrink-0" aria-hidden />
+      {sendProblem(error, retryAt !== undefined && ended === retryAt)}
+    </p>
+  );
+}
+
+function Bubble({ item, mine, first, last, from, arrived, receipt, canRetry, onRetry, reported, onAction }: BubbleProps) {
   const pending = item.kind === "pending" ? item.pending : null;
   const deleted = item.kind === "sent" && item.message.deleted;
   const body = deleted ? DELETED_TEXT : item.kind === "sent" ? item.message.body : item.pending.body;
@@ -44,6 +64,7 @@ function Bubble({ item, mine, first, last, from, arrived, receipt, canRetry, onR
       data-id={item.kind === "sent" ? item.message.id : item.pending.key}
       className={cn("flex flex-col", mine ? "items-end" : "items-start", first ? "mt-3" : "mt-0.5", arrived && "motion-fade")}
     >
+      <div className={cn("group/message flex w-full items-center gap-1", mine && "flex-row-reverse")}>
       <p
         className={cn(
           "max-w-[85%] whitespace-pre-wrap rounded-card px-3.5 py-2 text-body [overflow-wrap:anywhere] sm:max-w-[70%]",
@@ -61,12 +82,11 @@ function Bubble({ item, mine, first, last, from, arrived, receipt, canRetry, onR
         <span className="sr-only">{mine ? "You" : from}: </span>
         {body}
       </p>
+      {item.kind === "sent" && !deleted && <MessageMenu mine={mine} reported={reported} onChoose={(kind) => onAction({ kind, id: item.message.id })} />}
+      </div>
       {failed ? (
         <div className="mt-1 flex max-w-full flex-wrap items-center justify-end gap-x-2 text-caption text-danger-ink">
-          <p role="alert" className="flex min-w-0 items-center gap-1">
-            <AlertCircle className="size-3.5 shrink-0" aria-hidden />
-            {sendProblem(pending.error)}
-          </p>
+          <Problem error={pending.error} />
           {canRetry && (
             <Button variant="danger" size="sm" onClick={() => onRetry(pending.key)} className="touch-manipulation select-none">
               <RotateCw className="size-3.5" aria-hidden /> Retry
@@ -108,6 +128,8 @@ function MessageList({ conversationId, thread, name, canSend }: { conversationId
   const anchor = useRef<{ id: string; top: number } | null>(null);
   const seenEnd = useRef<{ last: string; pending: number } | null>(null);
   const [below, setBelow] = useState(false);
+  const [action, setAction] = useState<MessageAction | null>(null);
+  const reported = useMessaging((s) => s.reported);
 
   const toEnd = useCallback(() => {
     const el = scroller.current;
@@ -224,6 +246,8 @@ function MessageList({ conversationId, thread, name, canSend }: { conversationId
                         receipt={item.kind === "sent" && id === receiptFor ? (isSeen(thread, item.message) ? "Seen" : "Sent") : null}
                         canRetry={canSend}
                         onRetry={retry}
+                        reported={Boolean(reported[id])}
+                        onAction={setAction}
                       />
                     );
                   }),
@@ -245,6 +269,7 @@ function MessageList({ conversationId, thread, name, canSend }: { conversationId
           <ArrowDown className="size-4" aria-hidden /> New messages
         </Button>
       )}
+      <MessageDialogs conversationId={conversationId} action={action} onClose={() => setAction(null)} />
     </div>
   );
 }
@@ -287,11 +312,9 @@ function Header({ conversation }: { conversation: Conversation | undefined }) {
 }
 
 function ReadOnly({ conversation }: { conversation: Conversation }) {
-  const blocked = useBlocked();
-  // Waiting for the blocked list avoids showing one reason and then swapping it for another.
   return (
     <p className="min-h-[4.25rem] border-t border-line bg-sunken px-4 py-4 pb-[calc(1rem+env(safe-area-inset-bottom,0px))] text-center text-small text-muted">
-      {blocked.isLoading && conversation.other_full_name !== DELETED_ACCOUNT ? null : readOnlyReason(conversation, blocked.data ?? [])}
+      {readOnlyReason(conversation.read_only_reason)}
     </p>
   );
 }
@@ -316,15 +339,15 @@ export function Thread({ conversationId }: { conversationId: string }) {
   const { controller } = useMessagingSession();
   const userId = useMessaging((s) => s.userId);
   const thread = useMessaging((s) => s.threads[conversationId]);
-  const conversation = useMessaging((s) => s.conversations.items.find((c) => c.id === conversationId));
-  const listStatus = useMessaging((s) => s.conversations.status);
-  const [searched, setSearched] = useState(false);
+  const conversation = useMessaging((s) => findIn(s, conversationId));
+  const [found, setFound] = useState<{ id: string; outcome: "found" | "missing" | "error" } | null>(null);
+  const outcome = found?.id === conversationId ? found.outcome : null;
 
   useEffect(() => {
     if (!userId) return;
     let current = true;
     controller.setActive(conversationId);
-    void controller.findConversation(conversationId).then(() => current && setSearched(true));
+    void controller.findConversation(conversationId).then((outcome) => current && setFound({ id: conversationId, outcome }));
     return () => {
       current = false;
       controller.setActive(null);
@@ -332,8 +355,8 @@ export function Thread({ conversationId }: { conversationId: string }) {
   }, [controller, conversationId, userId]);
 
   const name = conversation?.other_full_name ?? UNNAMED;
-  const missing = thread?.status === "missing" || (!conversation && searched && listStatus === "ready");
-  const failed = !missing && (thread?.status === "error" || (!conversation && searched && listStatus === "error"));
+  const missing = thread?.status === "missing" || outcome === "missing";
+  const failed = !missing && (thread?.status === "error" || (!conversation && outcome === "error"));
 
   if (missing || failed) {
     return (
@@ -345,7 +368,8 @@ export function Thread({ conversationId }: { conversationId: string }) {
             <Button
               onClick={() => {
                 void controller.openThread(conversationId);
-                void controller.findConversation(conversationId);
+                setFound(null);
+                void controller.findConversation(conversationId).then((outcome) => setFound({ id: conversationId, outcome }));
               }}
             >
               Try again

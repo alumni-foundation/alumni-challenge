@@ -3,7 +3,7 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import { ApiError } from "@/lib/api/client";
-import type { Connection, Conversation } from "@/lib/api/types";
+import type { Conversation } from "@/lib/api/types";
 import { MessagingProvider, type MessagingSession } from "@/lib/messaging/react";
 import { conversation, fakeApi, makeController, ME, message, THEM } from "@/lib/messaging/testing";
 import { Thread } from "./thread";
@@ -14,11 +14,10 @@ beforeAll(() => {
 });
 afterEach(cleanup);
 
-function show(api = fakeApi(), blocked: Connection[] = []) {
+function show(api = fakeApi()) {
   const { controller } = makeController(api);
   const session: MessagingSession = { controller, start: () => {}, pause: () => {}, signOut: () => {}, retryNow: () => {} };
   const queries = new QueryClient({ defaultOptions: { queries: { retry: false, staleTime: Infinity } } });
-  queries.setQueryData(["blocked"], blocked);
   render(
     <QueryClientProvider client={queries}>
       <MessagingProvider session={session}>
@@ -89,13 +88,19 @@ describe("sending", () => {
     expect(screen.getAllByText("Do not lose me", { selector: "p" })).toHaveLength(1);
   });
 
-  it("says when to try again after too many messages", async () => {
+  it("says how long to wait after too many messages, then that it can be retried", async () => {
     const api = fakeApi();
-    api.send.mockRejectedValueOnce(new ApiError(429, "rate_limited", "slow down"));
-    show(api);
+    api.send.mockRejectedValueOnce(new ApiError(429, "rate_limited", "slow down", [], 1));
+    const { controller } = show(api);
     await type("One more");
+    // The test's clock is fixed in the past, so move the wait's end to just ahead of the real one.
+    const clock = vi.spyOn(Date, "now");
+    clock.mockReturnValue(Date.parse(message(200).created_at));
     fireEvent.click(screen.getByRole("button", { name: "Send" }));
-    expect((await screen.findByRole("alert")).textContent).toContain("Try again in about a minute");
+    expect((await screen.findByRole("alert")).textContent).toBe("Not sent. You’re sending too fast. Try again in 1 second.");
+    await waitFor(() => expect(screen.getByRole("alert").textContent).toBe("Not sent. You can try again now."), { timeout: 3000 });
+    expect(controller.getState().outbox.c1).toHaveLength(1);
+    clock.mockRestore();
   });
 });
 
@@ -125,29 +130,36 @@ describe("the thread", () => {
     expect(document.querySelector('[aria-live="polite"]')?.textContent).toBe("New message from Baraka Sample: Just in");
   });
 
+  it("opens a conversation that the list does not hold", async () => {
+    const api = fakeApi();
+    api.conversation.mockResolvedValue(conversation("c1", 1, { other_full_name: "Opened By Link" }));
+    show(api);
+    expect(await screen.findByRole("heading", { name: "Opened By Link" })).toBeTruthy();
+    expect(await box()).toBeTruthy();
+    expect(api.conversations).not.toHaveBeenCalled();
+  });
+
   it("says when a conversation does not exist", async () => {
     const api = fakeApi();
     api.messages.mockRejectedValue(new ApiError(404, "not_found", "no"));
-    api.conversations.mockResolvedValue({ items: [], total: 0 });
+    api.conversation.mockRejectedValue(new ApiError(404, "not_found", "no"));
     show(api);
     expect(await screen.findByText("This conversation isn’t available")).toBeTruthy();
   });
 });
 
 describe("read-only conversations", () => {
-  const block = { other_user_id: THEM } as unknown as Connection;
-  const cases: [string, Partial<Conversation>, Connection[], string][] = [
-    ["ended", {}, [], "You’re no longer connected, so you can’t send messages here."],
-    ["blocked by me", {}, [block], "You’ve blocked this person, so you can’t send messages here."],
-    ["deleted", { other_full_name: "Deleted account", other_profile_id: null }, [], "This account was deleted, so you can’t send messages here."],
-    ["with no name", { other_full_name: null, other_profile_id: null }, [], "This account isn’t available, so you can’t send messages here."],
+  const cases: [Conversation["read_only_reason"], string][] = [
+    ["connection_ended", "You’re no longer connected, so you can’t send messages here."],
+    ["blocked_by_you", "You’ve blocked this person, so you can’t send messages here."],
+    ["unavailable", "This person isn’t available, so you can’t send messages here."],
   ];
 
-  it.each(cases)("hides the send box and says why: %s", async (_name, row, blocked, reason) => {
+  it.each(cases)("hides the send box and says why: %s", async (read_only_reason, text) => {
     const api = fakeApi();
-    api.conversations.mockResolvedValue({ items: [conversation("c1", 1, { can_send: false, ...row })], total: 1 });
-    show(api, blocked);
-    expect(await screen.findByText(reason)).toBeTruthy();
+    api.conversation.mockResolvedValue(conversation("c1", 1, { can_send: false, read_only_reason }));
+    show(api);
+    expect(await screen.findByText(text)).toBeTruthy();
     expect(screen.queryByRole("textbox")).toBeNull();
     expect(screen.queryByRole("button", { name: "Send" })).toBeNull();
   });
@@ -155,9 +167,9 @@ describe("read-only conversations", () => {
   it("switches to read-only when a send is refused, keeping the text with no Retry", async () => {
     const api = fakeApi();
     api.send.mockRejectedValue(new ApiError(403, "conversation_read_only", "no"));
-    api.conversations
-      .mockResolvedValueOnce({ items: [conversation()], total: 1 })
-      .mockResolvedValue({ items: [conversation("c1", 1, { can_send: false })], total: 1 });
+    api.conversation
+      .mockResolvedValueOnce(conversation())
+      .mockResolvedValue(conversation("c1", 1, { can_send: false, read_only_reason: "connection_ended" }));
     show(api);
     await type("Are you there?");
     fireEvent.click(screen.getByRole("button", { name: "Send" }));
