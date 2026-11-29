@@ -6,7 +6,7 @@ nothing here renders, escapes or interprets markup, and the web app shows it as 
 import unicodedata
 import uuid
 from datetime import datetime
-from typing import Annotated
+from typing import Annotated, Literal
 
 from pydantic import AfterValidator, BaseModel, Field
 
@@ -33,6 +33,11 @@ def clean_body(value: str) -> str:
     return value
 
 
+# Why you cannot write. "unavailable" covers a block by the other person and a suspended or
+# deleted account, without saying which.
+ReadOnlyReason = Literal["blocked_by_you", "connection_ended", "unavailable"]
+
+
 class ConversationCreate(BaseModel):
     user_id: uuid.UUID
 
@@ -44,7 +49,9 @@ class MessageSend(BaseModel):
 class MessagePreview(BaseModel):
     id: uuid.UUID
     sender_id: uuid.UUID
-    body: str
+    # Null exactly when `deleted` is true.
+    body: str | None
+    deleted: bool
     created_at: datetime
 
 
@@ -58,13 +65,17 @@ class Conversation(BaseModel):
     unread_count: int
     updated_at: datetime
     can_send: bool
+    # Null exactly when `can_send` is true.
+    read_only_reason: ReadOnlyReason | None
 
 
 class Message(BaseModel):
     id: uuid.UUID
     conversation_id: uuid.UUID
     sender_id: uuid.UUID
-    body: str
+    # Null exactly when `deleted` is true.
+    body: str | None
+    deleted: bool
     created_at: datetime
     read_at: datetime | None
 

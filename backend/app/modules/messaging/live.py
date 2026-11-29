@@ -3,7 +3,8 @@ Who is told what, when a conversation changes. The names and payloads are the co
 web/MESSAGING_API_WISHLIST.md ("Live events").
 
 `message.created` is the only event with text in it: the message exactly as the messages endpoint
-returns it, sent to the person it was written to. Nothing here logs a payload.
+returns it, sent to both people, so that the sender's other tabs and devices show it too. Nothing
+here logs a payload.
 """
 
 import uuid
@@ -29,8 +30,9 @@ async def announce(db: AsyncSession, event: MessagingEvent) -> None:
         if message is None:
             return
         data = service.message_response(message).model_dump(mode="json")
-        for member in others:
+        for member in event.member_ids:
             await publish(member, event.type.value, data)
+        for member in others:
             await _unread_changed(db, member)
     elif event.type == EventType.MESSAGE_DELETED:
         data = {"conversation_id": conversation_id, "message_id": str(event.message_id)}

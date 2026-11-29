@@ -6,9 +6,10 @@ announces.
   exactly like one that does not exist, so ids cannot be probed. Staff roles give no access.
 * Writing needs an accepted connection, no block either way and an active account on the other
   side, checked at the moment of writing. Reading what is already there stays possible.
-* The other person is never told why a thread closed: a block, an ended connection and a
-  suspended or deleted account all give the same `conversation_read_only`. Only the person who
-  set a block is told so (as the connections module already does).
+* The other person is never told they were blocked: a refused send gives them the same
+  `conversation_read_only` as an ended connection, and `read_only_reason` calls it
+  "unavailable", as for a suspended or deleted account. Only the person who set a block is told
+  so (as the connections module already does).
 * Everything that orders messages happens under the conversation's row lock: `created_at` is
   taken after the lock, so it rises in commit order, and a page or a "read up to here" can never
   be overtaken by a message that commits later with an earlier time.
@@ -40,15 +41,18 @@ SEND_WINDOW_SECONDS = 60
 START_LIMIT = 10
 START_WINDOW_SECONDS = 3600
 PREVIEW_LENGTH = 140
-DELETED_TEXT = "Message deleted"
 DELETED_ACCOUNT_NAME = "Deleted account"
 
 
 @dataclass(frozen=True)
 class _SendState:
-    can_send: bool
+    read_only_reason: schemas.ReadOnlyReason | None
     connected: bool
     blocked_by_me: bool
+
+    @property
+    def can_send(self) -> bool:
+        return self.read_only_reason is None
 
 
 def _pair(one: uuid.UUID, two: uuid.UUID) -> tuple[uuid.UUID, uuid.UUID]:
@@ -64,8 +68,9 @@ def _other(conversation: Conversation, user_id: uuid.UUID) -> uuid.UUID:
     return conversation.user_b_id if conversation.user_a_id == user_id else conversation.user_a_id
 
 
-def _text(message: Message) -> str:
-    return DELETED_TEXT if message.deleted_at is not None else message.body
+def _text(message: Message) -> str | None:
+    """A deleted message's text is never handed out to the people in the thread."""
+    return None if message.deleted_at is not None else message.body
 
 
 def message_response(message: Message) -> schemas.Message:
@@ -74,6 +79,7 @@ def message_response(message: Message) -> schemas.Message:
         conversation_id=message.conversation_id,
         sender_id=message.sender_id,
         body=_text(message),
+        deleted=message.deleted_at is not None,
         created_at=message.created_at,
         read_at=message.read_at,
     )
@@ -88,11 +94,17 @@ def _judge(
     """`rows` are all connection rows between the two people (normally one, or none)."""
     blocked = [c for c in rows if c.status == ConnectionStatus.BLOCKED]
     connected = not blocked and any(c.status == ConnectionStatus.ACCEPTED for c in rows)
-    return _SendState(
-        can_send=connected and other_status == UserStatus.ACTIVE,
-        connected=connected,
-        blocked_by_me=any(c.blocked_by == user_id for c in blocked),
-    )
+    blocked_by_me = any(c.blocked_by == user_id for c in blocked)
+    reason: schemas.ReadOnlyReason | None = None
+    if other_status != UserStatus.ACTIVE:
+        reason = "unavailable"
+    elif blocked_by_me:
+        reason = "blocked_by_you"
+    elif blocked:
+        reason = "unavailable"
+    elif not connected:
+        reason = "connection_ended"
+    return _SendState(read_only_reason=reason, connected=connected, blocked_by_me=blocked_by_me)
 
 
 async def _send_state(db: AsyncSession, user_id: uuid.UUID, other_id: uuid.UUID) -> _SendState:
@@ -229,10 +241,16 @@ async def _views(
     for conversation in conversations:
         other_id = others[conversation.id]
         status = statuses.get(other_id)
-        state = _judge(links.get(other_id, []), user_id=user_id, other_status=status)
-        # A suspended or deleted account's profile is not shown to other members anywhere.
-        # A deleted one is named as such, so the history still reads as a conversation.
-        profile = profiles.get(other_id) if status == UserStatus.ACTIVE else None
+        rows = links.get(other_id, [])
+        state = _judge(rows, user_id=user_id, other_status=status)
+        blocked_by_them = any(
+            c.status == ConnectionStatus.BLOCKED and c.blocked_by == other_id for c in rows
+        )
+        # A suspended or deleted account's profile is not shown here, and a deleted one is named
+        # as such. Someone who blocked you looks like a suspended account: showing their name
+        # next to "unavailable" would give the block away.
+        shown = status == UserStatus.ACTIVE and not blocked_by_them
+        profile = profiles.get(other_id) if shown else None
         avatar = None
         if (
             profile is not None
@@ -253,7 +271,8 @@ async def _views(
                 last_message=schemas.MessagePreview(
                     id=message.id,
                     sender_id=message.sender_id,
-                    body=_text(message)[:PREVIEW_LENGTH],
+                    body=None if message.deleted_at else message.body[:PREVIEW_LENGTH],
+                    deleted=message.deleted_at is not None,
                     created_at=message.created_at,
                 )
                 if message
@@ -261,6 +280,7 @@ async def _views(
                 unread_count=unread.get(conversation.id, 0),
                 updated_at=conversation.last_activity_at,
                 can_send=state.can_send,
+                read_only_reason=state.read_only_reason,
             )
         )
     return items
@@ -286,6 +306,13 @@ async def list_conversations(
         ).all()
     )
     return await _views(db, user_id, rows), int(total or 0)
+
+
+async def get_conversation(
+    db: AsyncSession, user_id: uuid.UUID, conversation_id: uuid.UUID
+) -> schemas.Conversation:
+    conversation, _ = await _own_conversation(db, user_id, conversation_id)
+    return (await _views(db, user_id, [conversation]))[0]
 
 
 async def _find_pair(db: AsyncSession, user_a: uuid.UUID, user_b: uuid.UUID) -> Conversation | None:
@@ -323,6 +350,7 @@ async def start_conversation(
             limit=START_LIMIT,
             window_seconds=START_WINDOW_SECONDS,
             message="You have started a lot of new conversations. Please try again later.",
+            tell_retry_after=True,
         )
         # If the other side (or a second tap) is creating it right now, this waits for them and
         # then inserts nothing.
@@ -452,6 +480,7 @@ async def send_message(
         limit=SEND_LIMIT,
         window_seconds=SEND_WINDOW_SECONDS,
         message="You are sending messages too quickly. Please wait a minute and try again.",
+        tell_retry_after=True,
     )
 
     conversation, _ = await _own_conversation(db, user_id, conversation_id, lock=True)

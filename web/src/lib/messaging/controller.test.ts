@@ -27,6 +27,21 @@ describe("sending", () => {
     expect(controller.getState().conversations.items[0].last_message?.id).toBe("m100");
   });
 
+  it("marks the pending copy when its own announcement beats the reply, and keeps it if the call then fails", async () => {
+    let refuse!: () => void;
+    const api = fakeApi();
+    api.send.mockImplementationOnce(() => new Promise((_, reject) => (refuse = () => reject(fail(0, "network")))));
+    const { controller } = await opened(api);
+    const done = controller.send("c1", "Hello");
+    await settle();
+    controller.receive({ type: "message.created", data: message(100, { sender_id: ME, body: "Hello" }) });
+    expect(controller.getState().outbox.c1).toMatchObject([{ status: "sending", echoed: true }]);
+    expect(controller.getState().threads.c1.arrived).toEqual({});
+    refuse();
+    await done;
+    expect(controller.getState().outbox.c1).toMatchObject([{ status: "failed" }]);
+  });
+
   it("keeps the same Idempotency-Key and text on every retry, and a new key for the next message", async () => {
     const api = fakeApi();
     api.send.mockRejectedValueOnce(fail(0, "network")).mockRejectedValueOnce(fail(429, "rate_limited"));

@@ -102,7 +102,7 @@ describe("sending", () => {
 describe("the thread", () => {
   it("shows deleted messages and Seen under my last one", async () => {
     const api = fakeApi();
-    api.messages.mockResolvedValue([message(1, { body: "Message deleted" }), message(2, { sender_id: ME, read_at: message(3).created_at })]);
+    api.messages.mockResolvedValue([message(1, { body: null, deleted: true }), message(2, { sender_id: ME, read_at: message(3).created_at })]);
     show(api);
     expect(await screen.findByText("Message deleted")).toBeTruthy();
     expect(screen.getByText("· Seen")).toBeTruthy();

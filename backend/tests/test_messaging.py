@@ -172,6 +172,7 @@ async def test_opening_returns_one_thread_whichever_side_asks(
         "unread_count": 0,
         "updated_at": view["updated_at"],
         "can_send": True,
+        "read_only_reason": None,
     }
 
 
@@ -250,6 +251,7 @@ async def test_non_members_get_404_on_every_route(
     async def _every_route(thread_id: str, message_id: str) -> list[Response]:
         h = outsider.headers
         return [
+            await client.get(f"{API}/conversations/{thread_id}", headers=h),
             await _messages(client, outsider, thread_id),
             await _messages(client, outsider, thread_id, f"?before={message_id}"),
             await _send(client, outsider, thread_id),
@@ -265,7 +267,7 @@ async def test_non_members_get_404_on_every_route(
     real = await _every_route(thread, message["id"])
     made_up = await _every_route(nowhere, nowhere)
 
-    assert [r.status_code for r in real] == [404] * 6
+    assert [r.status_code for r in real] == [404] * 7
     # A real id answers exactly as an invented one does.
     assert [r.json() for r in real] == [r.json() for r in made_up]
     assert await _list(client, outsider) == []
@@ -279,6 +281,7 @@ async def test_signed_out_gets_401_on_every_route(client: AsyncClient) -> None:
     some = uuid.uuid4()
     answers = [
         await client.get(f"{API}/conversations"),
+        await client.get(f"{API}/conversations/{some}"),
         await client.post(f"{API}/conversations", json={"user_id": str(some)}),
         await client.get(f"{API}/conversations/{some}/messages"),
         await client.post(
@@ -290,7 +293,7 @@ async def test_signed_out_gets_401_on_every_route(client: AsyncClient) -> None:
         await client.get(f"{API}/messages/unread-count"),
         await client.delete(f"{API}/messages/{some}"),
     ]
-    assert [r.status_code for r in answers] == [401] * 7
+    assert [r.status_code for r in answers] == [401] * 8
 
 
 # ---------------------------------------------------------------- read-only conversations
@@ -475,7 +478,15 @@ async def test_the_text_is_stored_plain_with_control_characters_removed(
     assert made["conversation_id"] == thread
     assert made["sender_id"] == str(a.user_id)
     assert made["read_at"] is None
-    assert set(made) == {"id", "conversation_id", "sender_id", "body", "created_at", "read_at"}
+    assert set(made) == {
+        "id",
+        "conversation_id",
+        "sender_id",
+        "body",
+        "deleted",
+        "created_at",
+        "read_at",
+    }
 
 
 @pytest.mark.parametrize("body", ["", "   \n ", "\x00\x01", "x" * 2001, "x" * 9000])
@@ -573,6 +584,154 @@ async def test_a_key_cannot_be_reused_for_something_else(
     assert await _count(db_session, Message) == 2
 
 
+async def _one(client: AsyncClient, who: Member, thread: str) -> Any:
+    r = await client.get(f"{API}/conversations/{thread}", headers=who.headers)
+    assert r.status_code == 200, r.text
+    return r.json()
+
+
+async def test_one_conversation_is_the_same_as_its_row_in_the_list(
+    client: AsyncClient, db_session: AsyncSession
+) -> None:
+    a, b, thread = await _thread(client, db_session)
+    # Before the first message it is not in the other person's list, but they are in it.
+    assert (await _one(client, b, thread))["last_message"] is None
+    await _sent(client, a, thread)
+
+    for who in (a, b):
+        assert [await _one(client, who, thread)] == await _list(client, who)
+
+
+async def _reasons(
+    client: AsyncClient, a: Member, b: Member, thread: str
+) -> tuple[str | None, str | None]:
+    views = [await _one(client, who, thread) for who in (a, b)]
+    for view in views:
+        assert view["can_send"] is (view["read_only_reason"] is None)
+    return views[0]["read_only_reason"], views[1]["read_only_reason"]
+
+
+async def test_the_reason_after_a_connection_ends(
+    client: AsyncClient, db_session: AsyncSession
+) -> None:
+    a, b, thread = await _thread(client, db_session)
+    await _sent(client, a, thread)
+    assert await _reasons(client, a, b, thread) == (None, None)
+    connection = await db_session.scalar(select(Connection))
+    assert connection is not None
+    connection.status = ConnectionStatus.REMOVED
+    await db_session.flush()
+
+    assert await _reasons(client, a, b, thread) == ("connection_ended", "connection_ended")
+
+
+async def test_only_the_blocker_is_given_the_block_as_the_reason(
+    client: AsyncClient, db_session: AsyncSession
+) -> None:
+    a, b, thread = await _thread(client, db_session)
+    await _sent(client, a, thread)
+    r = await client.post(
+        f"{API}/connections/block", json={"user_id": str(a.user_id)}, headers=b.headers
+    )
+    assert r.status_code == 201, r.text
+
+    assert await _reasons(client, a, b, thread) == ("unavailable", "blocked_by_you")
+    assert (await _list(client, a))[0]["read_only_reason"] == "unavailable"
+
+
+async def test_being_blocked_looks_the_same_as_the_other_account_being_suspended(
+    client: AsyncClient, db_session: AsyncSession
+) -> None:
+    a, b, thread = await _thread(client, db_session)
+    await _sent(client, a, thread)
+    r = await client.post(
+        f"{API}/connections/block", json={"user_id": str(a.user_id)}, headers=b.headers
+    )
+    assert r.status_code == 201, r.text
+    blocked = await _one(client, a, thread)
+    assert await _list(client, a) == [blocked]
+    # The blocker still sees who they blocked.
+    assert (await _one(client, b, thread))["other_full_name"] == "Amina Otieno"
+
+    block = await db_session.scalar(select(Connection))
+    user = await db_session.get(User, b.user_id)
+    assert block is not None and user is not None
+    block.status, block.blocked_by = ConnectionStatus.ACCEPTED, None
+    user.status = UserStatus.SUSPENDED
+    await db_session.flush()
+
+    assert await _one(client, a, thread) == blocked
+    assert blocked["other_full_name"] is None and blocked["other_profile_id"] is None
+
+
+@pytest.mark.parametrize("status", [UserStatus.SUSPENDED, UserStatus.DELETED])
+@pytest.mark.parametrize("blocked", [False, True])
+async def test_a_suspended_or_deleted_account_is_unavailable(
+    client: AsyncClient, db_session: AsyncSession, status: UserStatus, blocked: bool
+) -> None:
+    a, b, thread = await _thread(client, db_session)
+    await _sent(client, a, thread)
+    if blocked:
+        r = await client.post(
+            f"{API}/connections/block", json={"user_id": str(b.user_id)}, headers=a.headers
+        )
+        assert r.status_code == 201, r.text
+    user = await db_session.get(User, b.user_id)
+    assert user is not None
+    user.status = status
+    await db_session.flush()
+
+    assert (await _one(client, a, thread))["read_only_reason"] == "unavailable"
+
+
+async def test_a_refused_send_is_judged_again_on_retry(
+    client: AsyncClient, db_session: AsyncSession
+) -> None:
+    a, _, thread = await _thread(client, db_session)
+    connection = await db_session.scalar(select(Connection))
+    assert connection is not None
+    connection.status = ConnectionStatus.REMOVED
+    await db_session.flush()
+    refused = await _send(client, a, thread, "later", "key-1")
+    assert (refused.status_code, _code(refused)) == (403, "conversation_read_only")
+    assert await _redis_replies() == ""
+
+    connection.status = ConnectionStatus.ACCEPTED
+    await db_session.flush()
+    retry = await _send(client, a, thread, "later", "key-1")
+
+    assert retry.status_code == 201, retry.text
+    assert "Idempotency-Replayed" not in retry.headers
+    again = await _send(client, a, thread, "later", "key-1")
+    assert (again.headers["Idempotency-Replayed"], again.json()) == ("true", retry.json())
+    assert await _count(db_session, Message) == 1
+
+
+async def test_a_rate_limited_send_goes_through_once_the_limit_clears(
+    client: AsyncClient, db_session: AsyncSession, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(service, "SEND_LIMIT", 0)
+    a, _, thread = await _thread(client, db_session)
+    assert (await _send(client, a, thread, "wait", "key-1")).status_code == 429
+    monkeypatch.setattr(service, "SEND_LIMIT", 5)
+
+    assert (await _send(client, a, thread, "wait", "key-1")).status_code == 201
+
+
+async def test_a_key_being_used_right_now_is_still_refused(
+    client: AsyncClient, db_session: AsyncSession
+) -> None:
+    a, _, thread = await _thread(client, db_session)
+    scope = idempotency.caller_scope(a.headers["Authorization"], None)
+    path = f"{API}/conversations/{thread}/messages"
+    held = idempotency.cache_key("POST", path, scope, "key-1")
+    await get_redis_client().set(f"{held}:lock", "1", ex=30)
+
+    r = await _send(client, a, thread, "now", "key-1")
+
+    assert (r.status_code, _code(r)) == (409, "idempotency_in_progress")
+
+
 # ---------------------------------------------------------------- unread and read
 
 
@@ -636,7 +795,7 @@ async def test_the_list_is_ordered_by_activity_and_paged(
     assert top["last_message"]["body"] == "newest"
     assert top["last_message"]["sender_id"] == str(others[0].user_id)
     assert top["updated_at"] == top["last_message"]["created_at"]
-    assert set(top["last_message"]) == {"id", "sender_id", "body", "created_at"}
+    assert set(top["last_message"]) == {"id", "sender_id", "body", "deleted", "created_at"}
     assert rest[0]["last_message"]["body"] == "x" * 140
     assert top["unread_count"] == 2
     assert await _unread(client, me) == (4, 3)
@@ -741,6 +900,9 @@ async def test_sending_is_limited_per_sender(client: AsyncClient, db_session: As
     assert service.SEND_LIMIT == 20
     assert (blocked.status_code, _code(blocked)) == (429, "rate_limited")
     assert "too quickly" in blocked.json()["error"]["message"]
+    wait = blocked.json()["error"]["retry_after_seconds"]
+    assert 1 <= wait <= service.SEND_WINDOW_SECONDS
+    assert blocked.headers["Retry-After"] == str(wait)
     assert (await _send(client, b, thread)).status_code == 201
     assert await _count(db_session, Message) == 21
 
@@ -760,6 +922,9 @@ async def test_starting_new_conversations_has_a_lower_limit(
     assert service.START_LIMIT < service.SEND_LIMIT
     assert (blocked.status_code, _code(blocked)) == (429, "rate_limited")
     assert "new conversations" in blocked.json()["error"]["message"]
+    wait = blocked.json()["error"]["retry_after_seconds"]
+    assert 1 <= wait <= service.START_WINDOW_SECONDS
+    assert blocked.headers["Retry-After"] == str(wait)
     # Opening one that exists is not starting one.
     assert (await _open(client, me, others[0])).status_code == 200
     assert await _count(db_session, Conversation) == service.START_LIMIT
@@ -785,11 +950,12 @@ async def test_deleting_your_own_message_hides_the_text_from_both_sides(
 
     for who in (a, b):
         history = (await _messages(client, who, thread)).json()
-        assert [(m["id"], m["body"]) for m in history] == [
-            (gone["id"], "Message deleted"),
-            (keep["id"], "keep"),
+        assert [(m["id"], m["deleted"], m["body"]) for m in history] == [
+            (gone["id"], True, None),
+            (keep["id"], False, "keep"),
         ]
-        assert (await _list(client, who))[0]["last_message"]["body"] == "Message deleted"
+        preview = (await _list(client, who))[0]["last_message"]
+        assert (preview["deleted"], preview["body"]) == (True, None)
     assert await _unread(client, b) == (1, 1)
     assert (await _list(client, b))[0]["unread_count"] == 1
     row = await db_session.get(Message, uuid.UUID(gone["id"]), populate_existing=True)
@@ -829,7 +995,7 @@ async def test_deleting_a_message_removes_its_saved_send_reply_at_once(
     assert "leave this" in saved
     retry = await _send(client, a, thread, "take this back", "key-gone")
     assert (retry.status_code, retry.json()["id"]) == (201, gone["id"])
-    assert retry.json()["body"] == "Message deleted"
+    assert (retry.json()["deleted"], retry.json()["body"]) == (True, None)
     assert await _count(db_session, Message) == 2
 
 

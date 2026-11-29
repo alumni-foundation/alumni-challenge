@@ -1554,6 +1554,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/conversations/{conversation_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * One Conversation
+         * @description One conversation, shaped like a row of the list. 404 unless you are in it.
+         */
+        get: operations["one_conversation_api_v1_conversations__conversation_id__get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/conversations/{conversation_id}/messages": {
         parameters: {
             query?: never;
@@ -1571,7 +1591,8 @@ export interface paths {
         /**
          * Send Message
          * @description Send a fresh `Idempotency-Key` per message and the same one when retrying after a timeout:
-         *     you get the original message back, never a second copy.
+         *     you get the original message back, never a second copy. A refused send is not remembered,
+         *     so the same key can be tried again.
          */
         post: operations["send_message_api_v1_conversations__conversation_id__messages_post"];
         delete?: never;
@@ -1629,7 +1650,7 @@ export interface paths {
         post?: never;
         /**
          * Delete Message
-         * @description Your own messages only. It then reads as "Message deleted" for both people.
+         * @description Your own messages only. It then has `deleted: true` and no text for both people.
          */
         delete: operations["delete_message_api_v1_messages__message_id__delete"];
         options?: never;
@@ -2711,6 +2732,8 @@ export interface components {
             updated_at: string;
             /** Can Send */
             can_send: boolean;
+            /** Read Only Reason */
+            read_only_reason: ("blocked_by_you" | "connection_ended" | "unavailable") | null;
         };
         /** ConversationCreate */
         ConversationCreate: {
@@ -3207,7 +3230,9 @@ export interface components {
              */
             sender_id: string;
             /** Body */
-            body: string;
+            body: string | null;
+            /** Deleted */
+            deleted: boolean;
             /**
              * Created At
              * Format: date-time
@@ -3253,7 +3278,9 @@ export interface components {
              */
             sender_id: string;
             /** Body */
-            body: string;
+            body: string | null;
+            /** Deleted */
+            deleted: boolean;
             /**
              * Created At
              * Format: date-time
@@ -7189,6 +7216,37 @@ export interface operations {
             };
             /** @description Successful Response */
             201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Conversation"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    one_conversation_api_v1_conversations__conversation_id__get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                conversation_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
                 headers: {
                     [name: string]: unknown;
                 };

@@ -113,7 +113,7 @@ async def _listening(*members: Member) -> AsyncIterator[Listener]:
         await pubsub.aclose()  # type: ignore[no-untyped-call]
 
 
-async def test_a_new_message_reaches_the_other_person_only(
+async def test_a_new_message_reaches_both_people_and_nobody_else(
     client: AsyncClient, db_session: AsyncSession
 ) -> None:
     a, b, thread = await _thread(client, db_session)
@@ -125,10 +125,12 @@ async def test_a_new_message_reaches_the_other_person_only(
 
     as_listed = (await _messages(client, b, thread)).json()[0]
     assert heard == {
-        a.user_id: [],
+        # The sender's other tabs and devices show it too; their unread total is unchanged.
+        a.user_id: [("message.created", as_listed)],
         b.user_id: [("message.created", as_listed), ("unread.changed", {"total": 1})],
         outsider.user_id: [],
     }
+    assert as_listed["deleted"] is False
     assert as_listed["conversation_id"] == thread
     assert heard[b.user_id][1][1]["total"] == (await _unread(client, b))[0]
 

@@ -6,6 +6,7 @@ import { Button, Icon3D, LinkButton, Skeleton } from "@/components/ui";
 import type { Conversation } from "@/lib/api/types";
 import { listTime } from "@/lib/messaging/format";
 import { useMessaging, useMessagingSession } from "@/lib/messaging/react";
+import { DELETED_TEXT } from "@/lib/messaging/state";
 import { cn } from "@/lib/utils";
 import { PersonAvatar, UNNAMED } from "./person";
 
@@ -41,7 +42,7 @@ function Row({ conversation: c, selected }: { conversation: Conversation; select
               {unsent ? (
                 <span className="font-medium text-danger-ink">Message not sent</span>
               ) : last ? (
-                `${last.sender_id === myId ? "You: " : ""}${last.body}`
+                `${last.sender_id === myId ? "You: " : ""}${last.deleted ? DELETED_TEXT : last.body}`
               ) : (
                 "No messages yet"
               )}

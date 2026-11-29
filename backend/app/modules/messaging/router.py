@@ -3,7 +3,7 @@ import uuid
 from fastapi import APIRouter, Depends, Header, Query, Request, Response, status
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.core.http.idempotency import forget_replies, tag_reply
+from app.core.http.idempotency import forget_replies, remember_success_only, tag_reply
 from app.infrastructure.database.session import get_db_session
 from app.modules.identity.dependencies import get_current_user
 from app.modules.identity.models import User
@@ -54,6 +54,16 @@ async def open_conversation(
     return view
 
 
+@router.get("/conversations/{conversation_id}", response_model=schemas.Conversation)
+async def one_conversation(
+    conversation_id: uuid.UUID,
+    db: AsyncSession = Depends(get_db_session),
+    user: User = Depends(get_current_user),
+) -> schemas.Conversation:
+    """One conversation, shaped like a row of the list. 404 unless you are in it."""
+    return await service.get_conversation(db, user.id, conversation_id)
+
+
 @router.get("/conversations/{conversation_id}/messages", response_model=list[schemas.Message])
 async def conversation_messages(
     conversation_id: uuid.UUID,
@@ -84,8 +94,10 @@ async def send_message(
 ) -> schemas.Message:
     """
     Send a fresh `Idempotency-Key` per message and the same one when retrying after a timeout:
-    you get the original message back, never a second copy.
+    you get the original message back, never a second copy. A refused send is not remembered,
+    so the same key can be tried again.
     """
+    remember_success_only(request)
     message, event = await service.send_message(
         db, user.id, conversation_id, body=body.body, idempotency_key=idempotency_key
     )
@@ -126,7 +138,7 @@ async def delete_message(
     db: AsyncSession = Depends(get_db_session),
     user: User = Depends(get_current_user),
 ) -> Response:
-    """Your own messages only. It then reads as "Message deleted" for both people."""
+    """Your own messages only. It then has `deleted: true` and no text for both people."""
     event = await service.delete_message(db, user.id, message_id)
     await db.commit()
     # Also when it was deleted already, so that repeating the call finishes a clean-up that

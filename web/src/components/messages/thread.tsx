@@ -35,9 +35,9 @@ type BubbleProps = {
 
 function Bubble({ item, mine, first, last, from, arrived, receipt, canRetry, onRetry }: BubbleProps) {
   const pending = item.kind === "pending" ? item.pending : null;
-  const body = item.kind === "sent" ? item.message.body : item.pending.body;
+  const deleted = item.kind === "sent" && item.message.deleted;
+  const body = deleted ? DELETED_TEXT : item.kind === "sent" ? item.message.body : item.pending.body;
   const at = item.kind === "sent" ? item.message.created_at : item.pending.createdAt;
-  const deleted = item.kind === "sent" && body === DELETED_TEXT;
   const failed = pending?.status === "failed";
   return (
     <li
@@ -96,7 +96,9 @@ function Bubble({ item, mine, first, last, from, arrived, receipt, canRetry, onR
 function MessageList({ conversationId, thread, name, canSend }: { conversationId: string; thread: ThreadData; name: string; canSend: boolean }) {
   const { controller } = useMessagingSession();
   const myId = useMessaging((s) => s.userId) ?? "";
-  const pending = useMessaging((s) => s.outbox[conversationId] ?? NO_PENDING);
+  const outbox = useMessaging((s) => s.outbox[conversationId] ?? NO_PENDING);
+  // One already shown as sent is left out; if its call fails after all, it comes back with Retry.
+  const pending = useMemo(() => outbox.filter((p) => !(p.echoed && p.status === "sending")), [outbox]);
   const days = useMemo(() => groupThread(thread.messages, pending, myId), [thread.messages, pending, myId]);
 
   const scroller = useRef<HTMLDivElement>(null);
@@ -164,7 +166,7 @@ function MessageList({ conversationId, thread, name, canSend }: { conversationId
     return () => observer.disconnect();
   }, [controller, conversationId, hasOlder, loadingOlder, olderFailed, thread.messages.length]);
 
-  const newestMine = thread.messages.findLast((m) => m.sender_id === myId && m.body !== DELETED_TEXT);
+  const newestMine = thread.messages.findLast((m) => m.sender_id === myId && !m.deleted);
   const receiptFor = pending.length === 0 ? newestMine?.id : undefined;
   const retry = (key: string) => void controller.retry(conversationId, key);
 
@@ -298,7 +300,7 @@ function ReadOnly({ conversation }: { conversation: Conversation }) {
 function Announcer({ name }: { name: string }) {
   const { controller } = useMessagingSession();
   const [latest, setLatest] = useState<{ id: string; body: string } | null>(null);
-  useEffect(() => controller.onIncoming((m) => setLatest({ id: m.id, body: m.body })), [controller]);
+  useEffect(() => controller.onIncoming((m) => setLatest({ id: m.id, body: m.body ?? DELETED_TEXT })), [controller]);
   return (
     <div aria-live="polite" className="sr-only">
       {latest && (
