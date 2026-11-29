@@ -468,6 +468,17 @@ Added 28 Nov 2026: the messaging backend (no stream and no web changes yet).
   saved send reply from Redis at once (`tests/test_messaging.py`)
 - [ ] Web: connect `/messages`, the chat badge and the Message buttons to the API
 
+Added 29 Nov 2026: the web app is installable (PWA).
+
+- [x] Web app manifest, home-screen icons (192, 512, maskable 512) made from the logo, Apple web app
+  tags; the app opens on `/start`, which leads to the signed-in person's home
+  (`web/src/app/manifest.ts`, `web/public/icons`)
+- [x] Hand-written service worker, registered in production builds only: pages from the network with an
+  offline page as fallback, build assets and icons from caches named per build, nothing under `/api`,
+  old caches deleted on activate (`web/public/sw.js`, `web/public/offline.html`)
+- [x] "Install app" in the account menu: the browser's own dialog, a how-to on iPhone, hidden once
+  installed (`web/src/lib/pwa/install.ts`, `install.test.ts`)
+
 ---
 
 ## DEFERRED BY DECISION (tracked, not forgotten)
