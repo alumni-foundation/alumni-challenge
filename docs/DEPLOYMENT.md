@@ -341,6 +341,7 @@ Without Docker, from `web/`: `npm ci`, then `npm run build`, then start with
 |---|---|---|---|
 | `API_URL` | **runtime**, on the server | **yes** in production (the server answers 503 to every API call without it) | The API's address with no path and no trailing slash, as the web server reaches it: `https://api.example.org` or an internal address such as `http://api:8000`. Change it and restart; no rebuild. |
 | `NEXT_PUBLIC_CONTACT_EMAIL` | **build time** (baked into the JavaScript) | no | Where "contact support" points. If unset, the contact page shows no address. Changing it needs a **rebuild** (`--build-arg`), not a restart. |
+| `ANDROID_CERT_SHA256` | **runtime**, on the server | no | SHA-256 fingerprints of the Android app's signing keys, comma-separated (upload key and Play's app-signing key), served at `/.well-known/assetlinks.json`. If unset the list is empty and the Android app shows a browser bar. See `android/README.md`. |
 | `PORT` | runtime | no | Default `3000`. |
 | `HOSTNAME` | runtime | no | Set to `0.0.0.0` in the image so the container is reachable. |
 | `NODE_ENV` | | no | Set to `production` by the image and by `npm run start`. |

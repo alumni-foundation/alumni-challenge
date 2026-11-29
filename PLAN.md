@@ -492,6 +492,17 @@ Added 29 Nov 2026: notifications for new messages (Web Push).
   in Settings, which asks permission only when turned on and explains a block and the iPhone case
   (`web/public/sw.js`, `web/src/lib/pwa/push.ts`, `components/pwa/notifications-setting.tsx`)
 
+Added 29 Nov 2026: the Android app (Trusted Web Activity) is prepared.
+
+- [x] Bubblewrap project for `appalumni.africa`, package `foundation.alumnichallenge.app`, with
+  notifications passed through; no signing key in the repository (`android/`)
+- [x] `/.well-known/assetlinks.json` from `ANDROID_CERT_SHA256`, empty when unset
+  (`web/src/lib/android/asset-links.ts`, `asset-links.test.ts`)
+- [x] Steps for the upload key, the bundle, Play Console and checking for the browser bar
+  (`android/README.md`)
+- [ ] Build the app (no Java or Android tools on this machine), publish it through Play and check it
+  on a phone
+
 ---
 
 ## DEFERRED BY DECISION (tracked, not forgotten)
