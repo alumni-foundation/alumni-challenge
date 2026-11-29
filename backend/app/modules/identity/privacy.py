@@ -7,7 +7,8 @@ person was is removed or replaced, and everything that only records that somethi
 stays.
 
 * Removed: email address, password, profile details, skills, interests, vouches, connections,
-  avatar picture, device and network details of their sessions, queued emails about them.
+  avatar picture, device and network details of their sessions, notification subscriptions,
+  queued emails about them.
 * Kept, with the identity taken out: the audit log (actor and subject are cleared), reports they
   filed (the reporter is now an anonymous, deleted account), messages they sent (they stay in the
   other person's thread, shown as from "Deleted account"), files that belong to an organization (a
@@ -50,6 +51,7 @@ from app.modules.memberships.models import Membership, MembershipStatus
 from app.modules.memberships.role_changes import lock_super_admins_and_check_one_remains
 from app.modules.moderation.models import Report
 from app.modules.organizations.models import Organization
+from app.modules.push.models import PushSubscription
 
 EXPORT_LIMIT_PER_HOUR = 3
 DELETE_LIMIT = 5
@@ -155,6 +157,13 @@ async def export_my_data(db: AsyncSession, *, user: User) -> dict[str, Any]:
             select(File).where(File.owner_user_id == user.id).order_by(File.created_at)
         )
     )
+    push_devices = list(
+        await db.scalars(
+            select(PushSubscription)
+            .where(PushSubscription.user_id == user.id)
+            .order_by(PushSubscription.created_at)
+        )
+    )
     reports = list(
         await db.scalars(
             select(Report).where(Report.reporter_user_id == user.id).order_by(Report.created_at)
@@ -211,6 +220,14 @@ async def export_my_data(db: AsyncSession, *, user: User) -> dict[str, Any]:
                 "last_used_at": _iso(s.last_used_at),
             }
             for s in sessions
+        ],
+        "notification_devices": [
+            {
+                "browser": p.user_agent,
+                "turned_on_at": _iso(p.created_at),
+                "last_notified_at": _iso(p.last_used_at),
+            }
+            for p in push_devices
         ],
         "uploaded_files": [
             {
@@ -312,6 +329,7 @@ async def delete_account(db: AsyncSession, *, user: User, password: str) -> list
             or_(Connection.requester_id == uid, Connection.addressee_id == uid)
         )
     )
+    await db.execute(delete(PushSubscription).where(PushSubscription.user_id == uid))
     await db.execute(
         update(Membership).where(Membership.user_id == uid).values(status=MembershipStatus.REVOKED)
     )

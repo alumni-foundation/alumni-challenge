@@ -479,6 +479,19 @@ Added 29 Nov 2026: the web app is installable (PWA).
 - [x] "Install app" in the account menu: the browser's own dialog, a how-to on iPhone, hidden once
   installed (`web/src/lib/pwa/install.ts`, `install.test.ts`)
 
+Added 29 Nov 2026: notifications for new messages (Web Push).
+
+- [x] Subscriptions per browser, only the owner's, only to the browser makers' push services, tied to
+  the sign-in that made them; removed with the account and included in the data export
+  (`backend/app/modules/push`, migration `c7d748f7f433_push_subscriptions`)
+- [x] A new message queues a worker job that notifies the recipient's browsers with the sender's first
+  name and the conversation id, never the text; nothing to the sender or once the thread is
+  read-only; dead subscriptions removed; off without the VAPID settings, and a failed push never
+  affects sending (`backend/app/infrastructure/push`, `tests/test_push.py`)
+- [x] Web: the notification (none while that conversation is on screen; a tap opens it) and the switch
+  in Settings, which asks permission only when turned on and explains a block and the iPhone case
+  (`web/public/sw.js`, `web/src/lib/pwa/push.ts`, `components/pwa/notifications-setting.tsx`)
+
 ---
 
 ## DEFERRED BY DECISION (tracked, not forgotten)

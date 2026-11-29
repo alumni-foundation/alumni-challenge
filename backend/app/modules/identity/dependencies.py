@@ -14,7 +14,7 @@ from app.infrastructure.database.session import (
 )
 from app.modules.identity.models import User, UserStatus
 from app.modules.identity.security import access_token_session_id, decode_access_token
-from app.modules.identity.service import session_is_live
+from app.modules.identity.service import session_is_live, sign_in_of
 
 _bearer_scheme = HTTPBearer(auto_error=False)
 
@@ -47,6 +47,26 @@ async def get_current_user(
     if credentials is None:
         raise UnauthorizedError("Authentication required.")
     return await _resolve_user(credentials, db)
+
+
+async def get_current_sign_in(
+    credentials: HTTPAuthorizationCredentials | None = Depends(_bearer_scheme),
+    user: User = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db_session),
+) -> uuid.UUID:
+    """
+    For something that should end with the sign-in that made it (a push subscription): the live
+    sign-in behind this token.
+    """
+    assert credentials is not None  # get_current_user has already refused a request without one
+    session_id = access_token_session_id(credentials.credentials)
+    if session_id is None:
+        raise UnauthorizedError("Please refresh your sign-in.")
+    if not await session_is_live(db, user_id=user.id, session_id=session_id):
+        raise UnauthorizedError("This session has ended.", code="session_revoked")
+    sign_in = await sign_in_of(db, session_id=session_id)
+    assert sign_in is not None
+    return sign_in
 
 
 @dataclass(frozen=True)

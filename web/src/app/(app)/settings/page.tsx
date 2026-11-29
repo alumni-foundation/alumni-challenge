@@ -1,9 +1,10 @@
 "use client";
 
 import { useQueryClient } from "@tanstack/react-query";
-import { Ban, KeyRound, LogOut, Monitor } from "lucide-react";
+import { Ban, Bell, KeyRound, LogOut, Monitor } from "lucide-react";
 import Link from "next/link";
 import { useState } from "react";
+import { NotificationsSetting } from "@/components/pwa/notifications-setting";
 import { Row, RowList } from "@/components/staff/rows";
 import { Alert, Badge, Button, Card, ConfirmDialog, ErrorState, LinkButton, PageHeader, Skeleton, useToast } from "@/components/ui";
 import { api, authCall } from "@/lib/api/client";
@@ -11,6 +12,7 @@ import { friendlyError } from "@/lib/api/messages";
 import { useMe, useSessions, useWrite } from "@/lib/api/hooks";
 import type { Session } from "@/lib/api/types";
 import { useMessagingSession } from "@/lib/messaging/react";
+import { forgetPushOnSignOut } from "@/lib/pwa/push";
 import { formatDate } from "@/lib/utils";
 
 function Section({ icon: Icon, title, children }: { icon: React.ElementType; title: string; children: React.ReactNode }) {
@@ -46,6 +48,7 @@ export default function SettingsPage() {
 
   async function logOut() {
     messaging.signOut();
+    await forgetPushOnSignOut();
     try {
       await authCall("logout");
     } finally {
@@ -81,6 +84,10 @@ export default function SettingsPage() {
         </div>
       </Section>
 
+      <Section icon={Bell} title="Notifications">
+        <NotificationsSetting />
+      </Section>
+
       <Section icon={Monitor} title="Devices">
         <p className="text-small text-muted">These are the devices signed in to your account. If you don’t recognise one, log it out.</p>
         {sessions.isError ? (
@@ -111,7 +118,7 @@ export default function SettingsPage() {
         <Link href="/connections?tab=blocked" className="inline-flex min-h-11 items-center font-medium text-brand-ink hover:underline">See blocked people</Link>
       </Section>
 
-      <Alert tone="info">Notification choices, data export and deleting your account aren’t available yet.</Alert>
+      <Alert tone="info">Data export and deleting your account aren’t available yet.</Alert>
 
       <ConfirmDialog
         open={ending !== null}
