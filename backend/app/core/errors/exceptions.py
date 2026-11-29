@@ -51,6 +51,13 @@ class RateLimitedError(AppError):
     status_code = 429
     code = "rate_limited"
 
+    def __init__(
+        self, message: str, *, code: str | None = None, retry_after_seconds: int | None = None
+    ) -> None:
+        super().__init__(message, code=code)
+        # Sent to the caller as Retry-After when set.
+        self.retry_after_seconds = retry_after_seconds
+
 
 class PayloadTooLargeError(AppError):
     status_code = 413

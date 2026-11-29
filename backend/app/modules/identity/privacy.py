@@ -9,9 +9,10 @@ stays.
 * Removed: email address, password, profile details, skills, interests, vouches, connections,
   avatar picture, device and network details of their sessions, queued emails about them.
 * Kept, with the identity taken out: the audit log (actor and subject are cleared), reports they
-  filed (the reporter is now an anonymous, deleted account), files that belong to an
-  organization (a logo), and the user row itself, now holding no personal data, so records that
-  point at it stay valid.
+  filed (the reporter is now an anonymous, deleted account), messages they sent (they stay in the
+  other person's thread, shown as from "Deleted account"), files that belong to an organization (a
+  logo), and the user row itself, now holding no personal data, so records that point at it stay
+  valid.
 * The account can never sign in again, and the same email address can be used to register anew.
 """
 
@@ -64,9 +65,10 @@ async def export_my_data(db: AsyncSession, *, user: User) -> dict[str, Any]:
     Everything we hold about this one person, as plain data. Left out on purpose: the password
     hash, tokens, internal storage keys, and anything that belongs to someone else (other
     people's names, emails or profiles; only their anonymous ids appear, so connections can be
-    listed).
+    listed). The one exception: each message they sent says who it went to by name.
     """
     from app.modules.bookings.service import export_bookings
+    from app.modules.messaging.service import export_sent_messages
 
     await hit(f"ratelimit:data_export:{user.id}", limit=EXPORT_LIMIT_PER_HOUR, window_seconds=3600)
 
@@ -200,6 +202,7 @@ async def export_my_data(db: AsyncSession, *, user: User) -> dict[str, Any]:
             for c in connections
         ],
         "event_bookings": await export_bookings(db, user=user),
+        "messages_you_sent": await export_sent_messages(db, user.id),
         "signed_in_devices": [
             {
                 "device": s.device_label,

@@ -4,11 +4,14 @@ export class ApiError extends Error {
   status: number;
   code: string;
   details: FieldIssue[];
-  constructor(status: number, code: string, message: string, details: FieldIssue[] = []) {
+  /** Seconds to wait before trying again, when the API says (429). */
+  retryAfter?: number;
+  constructor(status: number, code: string, message: string, details: FieldIssue[] = [], retryAfter?: number) {
     super(message);
     this.status = status;
     this.code = code;
     this.details = details;
+    this.retryAfter = retryAfter;
   }
   /** Maps validation issues to { fieldName: message } for inline form errors. */
   fieldErrors(): Record<string, string> {
@@ -32,13 +35,14 @@ async function parse(res: Response): Promise<unknown> {
 }
 
 function toError(res: Response, data: unknown): ApiError {
-  const err = (data as { error?: { code?: string; message?: string; details?: unknown } } | null)?.error;
+  const err = (data as { error?: { code?: string; message?: string; details?: unknown; retry_after_seconds?: unknown } } | null)?.error;
   const details = Array.isArray(err?.details) ? (err.details as FieldIssue[]) : [];
   return new ApiError(
     res.status,
     err?.code ?? "error",
     err?.message ?? "Something went wrong. Please try again.",
     details,
+    typeof err?.retry_after_seconds === "number" ? err.retry_after_seconds : undefined,
   );
 }
 
@@ -53,13 +57,17 @@ export function safeNext(value: string | null): string | null {
   return value !== null && SAFE_NEXT.test(value) ? value : null;
 }
 
-/** Where an expired session sends the person. A ticket code is a credential, so it is never copied into that address. */
-export function expiredLoginUrl(pathname: string, search: string): string {
+/** Where an ended session sends the person. A ticket code is a credential, so it is never copied into that address. */
+export function expiredLoginUrl(pathname: string, search: string, reason: "expired" | "signed_out" = "expired"): string {
   const here = /^\/tickets\/[0-9a-f]{64}/.test(pathname) ? "/tickets" : pathname + search;
-  return `/login?reason=expired&next=${encodeURIComponent(here)}`;
+  return `/login?reason=${reason}&next=${encodeURIComponent(here)}`;
 }
 
-type Sent = { method?: string; body?: unknown; form?: FormData; headers?: Record<string, string> };
+// Several requests can fail together. Once one has said "signed out", a later plain 401 (sent after
+// the cookies were gone) must not replace that note with "expired".
+let leavingSignedOut = false;
+
+type Sent = { method?: string; body?: unknown; form?: FormData; headers?: Record<string, string>; signal?: AbortSignal };
 
 async function request(path: string, init: Sent): Promise<{ res: Response; data: unknown }> {
   let res: Response;
@@ -69,6 +77,7 @@ async function request(path: string, init: Sent): Promise<{ res: Response; data:
       // A FormData body sets its own content type (with the multipart boundary).
       headers: init.body !== undefined || init.headers ? { ...(init.body !== undefined ? { "content-type": "application/json" } : {}), ...init.headers } : undefined,
       body: init.form ?? (init.body !== undefined ? JSON.stringify(init.body) : undefined),
+      signal: init.signal,
     });
   } catch {
     throw new ApiError(0, "network", "Can't reach the server. Check your connection.");
@@ -76,14 +85,19 @@ async function request(path: string, init: Sent): Promise<{ res: Response; data:
   const data = await parse(res);
   if (res.status === 401 && typeof window !== "undefined") {
     // The proxy already tried the refresh token once. A 401 here means the session is over.
-    window.location.assign(expiredLoginUrl(window.location.pathname, window.location.search));
+    const signedOut = toError(res, data).code === "session_revoked";
+    leavingSignedOut ||= signedOut;
+    if (signedOut || !leavingSignedOut) {
+      const reason = signedOut ? "signed_out" : "expired";
+      window.location.assign(expiredLoginUrl(window.location.pathname, window.location.search, reason));
+    }
   }
   if (!res.ok) throw toError(res, data);
   return { res, data };
 }
 
 /** Calls the backend through the same-origin proxy. Tokens never reach browser JavaScript. */
-export async function api<T>(path: string, init: { method?: string; body?: unknown; headers?: Record<string, string> } = {}): Promise<T> {
+export async function api<T>(path: string, init: Omit<Sent, "form"> = {}): Promise<T> {
   return (await request(path, init)).data as T;
 }
 

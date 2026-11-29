@@ -234,13 +234,15 @@ The three client `ReadError`s of the first gate were a keep-alive race: the load
 
 ## PHASE 11: Messaging and realtime
 
-- [ ] Conversations and access checks
-- [ ] Messages persisted before counted as sent
-- [ ] WebSockets with identity checks, Redis coordination across nodes
-- [ ] Read state, unread counts, blocking, message reporting
-- [ ] Message rate limits and spam controls
+- [x] Conversations and access checks
+- [x] Messages persisted before counted as sent
+- [x] Live updates with identity checks, Redis coordination across nodes (Server-Sent Events,
+  not WebSockets: decision of 28 Nov 2026 below). API stream and web proxy route; the screens
+  do not listen yet
+- [x] Read state, unread counts, blocking, message reporting
+- [x] Message rate limits and spam controls
 - [ ] Realtime service deployable and scalable on its own
-- [ ] WebSocket load test
+- [ ] Live-update (SSE) load test
 
 **Gate:** no lost messages; nobody can read a conversation they are not in.
 
@@ -431,6 +433,40 @@ company's own staff.
   (`backend/app/modules/work_log`, migration `88f2df2f6be6_work_log_entries`,
   `tests/test_work_log.py`; web: `/admin/work-log`, `/admin/team-work-log`,
   `src/lib/work-log.test.ts`, `src/lib/nav.test.ts`)
+
+Decision of 28 Nov 2026 (owner): live updates will use Server-Sent Events through the web
+app's existing server-side proxy, not WebSockets. The browser never reaches the API directly and
+the proxy cannot pass WebSockets. Redis pub/sub carries events between API workers. There is
+no replay and no `Last-Event-ID`: after a reconnect the client refetches the unread count and the
+open conversation.
+
+Added 28 Nov 2026: the live-update stream (no screen changes yet).
+
+- [x] `GET /events/stream` and the web route `/api/events`: one Redis channel per user; events
+  published after commit, to the right people only, and a failed publish never fails the request;
+  no database connection held while streaming; session and account re-checked every minute; at
+  most 5 streams per user; contract in `web/MESSAGING_API_WISHLIST.md`, "Live events"
+  (`backend/app/modules/live`, `backend/app/modules/messaging/live.py`,
+  `tests/test_live_events.py`, `web/src/app/api/events/route.test.ts`)
+
+Added 28 Nov 2026: the messaging backend (no stream and no web changes yet).
+
+- [x] One conversation per pair of connected people, also under concurrent starts; writing needs
+  an accepted connection, no block and an active account, otherwise the thread is read-only; a
+  thread or message that is not yours is a 404 on every route; sends need an `Idempotency-Key`,
+  20 a minute per sender and 10 new conversations an hour; unread counts, read state, cursor
+  paging; soft delete; message reports, with moderators seeing only the reported message and its
+  sender, each look audited (`backend/app/modules/messaging`, migration
+  `eaf7f1e65da7_messaging_tables`, `tests/test_messaging.py`,
+  `tests/test_messaging_concurrency.py`)
+- [x] Changes are announced after the commit, ids only (`messaging/events.py`), for the stream to
+  subscribe to. Not the outbox: it is drained every 5 seconds, 20 rows at a time, so chat would
+  arrive late and queue ahead of emails
+- [x] Decided 28 Nov 2026 (owner): the data export includes the messages a person sent, with
+  the conversation, time and recipient's name; account deletion keeps them in the other person's
+  thread as from "Deleted account", with no photo or profile link; deleting a message removes its
+  saved send reply from Redis at once (`tests/test_messaging.py`)
+- [ ] Web: connect `/messages`, the chat badge and the Message buttons to the API
 
 ---
 

@@ -90,6 +90,13 @@ class Session(UUIDPrimaryKeyMixin, Base):
         DateTime(timezone=True), server_default=func.now(), nullable=False
     )
     revoked_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    # Set when the token was exchanged for a new one, as opposed to the sign-in being ended.
+    rotated_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    # The id of the first session of this sign-in, carried through every rotation. Empty on that
+    # first session itself, and on sessions from before this column existed.
+    family_id: Mapped[uuid.UUID | None] = mapped_column(
+        PG_UUID(as_uuid=True), nullable=True, index=True
+    )
 
     user: Mapped[User] = relationship(back_populates="sessions")
 

@@ -1,6 +1,6 @@
-import { MessageCircle } from "lucide-react";
 import Link from "next/link";
-import { Avatar, Card, LinkButton, VerifiedMark } from "@/components/ui";
+import { MessageButton } from "@/components/messages/message-button";
+import { Avatar, Card, VerifiedMark } from "@/components/ui";
 import type { ProfileSummary } from "@/lib/api/types";
 
 /**
@@ -24,9 +24,7 @@ export function PersonCard({ person, schoolName, connected = false }: { person: 
         {meta && <span className="line-clamp-2 block text-small text-muted">{meta}</span>}
       </span>
       {connected && (
-        <LinkButton href="/messages" variant="secondary" size="sm" className="relative z-10 shrink-0" prefetch={false}>
-          <MessageCircle className="size-4" aria-hidden /> Message<span className="sr-only"> {person.full_name}</span>
-        </LinkButton>
+        <MessageButton userId={person.user_id} name={person.full_name} variant="secondary" size="sm" className="relative z-10 shrink-0" />
       )}
     </Card>
   );

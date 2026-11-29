@@ -4,6 +4,13 @@ import { visitorHeaders } from "./visitor";
 
 export const ACCESS_COOKIE = "ac_access";
 export const REFRESH_COOKIE = "ac_refresh";
+/**
+ * Left behind for a few minutes when the API ends a sign-in. Whichever request finds that out first
+ * drops the other two cookies, and it may be one the page does not react to (the live stream), so
+ * the requests after it need this to still say "signed out".
+ */
+export const SIGNED_OUT_COOKIE = "ac_signed_out";
+const SIGNED_OUT_MAX_AGE = 60 * 5;
 
 export type TokenPair = { access_token: string; refresh_token: string; token_type: string };
 
@@ -47,6 +54,17 @@ export function setAuthCookies(req: NextRequest, res: NextResponse, tokens: Toke
   const base = { httpOnly: true, secure: isHttps(req), sameSite: "lax" as const, path: "/" };
   res.cookies.set(ACCESS_COOKIE, tokens.access_token, { ...base, maxAge });
   res.cookies.set(REFRESH_COOKIE, tokens.refresh_token, { ...base, maxAge: REFRESH_MAX_AGE });
+  if (req.cookies.has(SIGNED_OUT_COOKIE)) res.cookies.set(SIGNED_OUT_COOKIE, "", { ...base, maxAge: 0 });
+}
+
+export function markSignedOut(req: NextRequest, res: NextResponse): void {
+  res.cookies.set(SIGNED_OUT_COOKIE, "1", {
+    httpOnly: true,
+    secure: isHttps(req),
+    sameSite: "lax",
+    path: "/",
+    maxAge: SIGNED_OUT_MAX_AGE,
+  });
 }
 
 export function clearAuthCookies(req: NextRequest, res: NextResponse): void {
@@ -69,11 +87,23 @@ export function isSameOrigin(req: NextRequest): boolean {
 
 export type RefreshResult =
   | { ok: true; tokens: TokenPair }
-  | { ok: false; reason: "invalid" | "unavailable" };
+  /** `signedOut`: the API said this sign-in has been ended, not merely that the token is no good. */
+  | { ok: false; reason: "invalid" | "unavailable"; signedOut?: true };
+
+/** Whether the API's reply is its "this sign-in has been ended" answer. */
+export async function isSessionRevoked(res: Response): Promise<boolean> {
+  if (res.status !== 401) return false;
+  try {
+    const body = (await res.clone().json()) as { error?: { code?: string } };
+    return body.error?.code === "session_revoked";
+  } catch {
+    return false;
+  }
+}
 
 /**
- * Refresh tokens rotate, and the backend treats reuse of an old one as theft and revokes
- * every session. Several parallel requests can all find the access token expired, so all of
+ * Refresh tokens rotate, and the backend treats reuse of an old one as possible theft and
+ * refuses it. Several parallel requests can all find the access token expired, so all of
  * them must share ONE refresh call. Results are kept for 30s so a request that was already
  * in flight with the old cookie gets the same new pair instead of replaying the old token.
  * In-process only: with more than one web instance this needs a shared lock (Redis).
@@ -96,7 +126,8 @@ export function refreshTokens(refreshToken: string, visitor: Record<string, stri
         cache: "no-store",
       });
       if (res.ok) return { ok: true, tokens: (await res.json()) as TokenPair };
-      return { ok: false, reason: res.status >= 500 ? "unavailable" : "invalid" };
+      if (res.status >= 500) return { ok: false, reason: "unavailable" };
+      return { ok: false, reason: "invalid", ...((await isSessionRevoked(res)) ? { signedOut: true as const } : {}) };
     } catch {
       return { ok: false, reason: "unavailable" };
     }
@@ -106,6 +137,12 @@ export function refreshTokens(refreshToken: string, visitor: Record<string, stri
     if (!r.ok && r.reason === "unavailable") inflight.delete(refreshToken);
   });
   return promise;
+}
+
+/** The result of a refresh of this token made in the last 30s, if there was one. Never calls the API. */
+export function recentRefresh(refreshToken: string): Promise<RefreshResult> | null {
+  const entry = inflight.get(refreshToken);
+  return entry && Date.now() - entry.at <= TTL_MS ? entry.promise : null;
 }
 
 export const jsonError = (status: number, code: string, message: string) =>

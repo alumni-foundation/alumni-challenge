@@ -9,6 +9,7 @@ from app.core.rate_limit import rate_limit
 from app.infrastructure.database.session import get_db_session
 from app.modules.identity.dependencies import get_current_user
 from app.modules.identity.models import User
+from app.modules.messaging.schemas import ReportedMessageResponse
 from app.modules.moderation import schemas, service
 from app.modules.moderation.models import Report, ReportStatus
 
@@ -48,6 +49,20 @@ async def list_reports(
     _: User = Depends(require_roles(*_MODERATION_ROLES)),
 ) -> list[Report]:
     return await service.list_reports(db, status_filter=status_filter, limit=limit, offset=offset)
+
+
+@router.get("/{report_id}/message", response_model=ReportedMessageResponse)
+async def reported_message(
+    report_id: uuid.UUID,
+    db: AsyncSession = Depends(get_db_session),
+    reviewer: User = Depends(require_roles(*_MODERATION_ROLES)),
+) -> ReportedMessageResponse:
+    """The reported message and its sender only. Each look is written to the audit log."""
+    response = await service.view_reported_message(
+        db, report_id=report_id, reviewer_user_id=reviewer.id
+    )
+    await db.commit()
+    return response
 
 
 @router.patch("/{report_id}", response_model=schemas.ReportResponse)

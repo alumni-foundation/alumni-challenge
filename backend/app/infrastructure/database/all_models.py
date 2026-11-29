@@ -45,6 +45,11 @@ from app.modules.events.models import (  # noqa: F401
 from app.modules.files.models import File  # noqa: F401
 from app.modules.identity.models import Session, User  # noqa: F401
 from app.modules.memberships.models import Membership  # noqa: F401
+from app.modules.messaging.models import (  # noqa: F401
+    Conversation,
+    ConversationMember,
+    Message,
+)
 from app.modules.moderation.models import Report  # noqa: F401
 from app.modules.organizations.models import Organization  # noqa: F401
 from app.modules.payments.models import PaymentAccount  # noqa: F401

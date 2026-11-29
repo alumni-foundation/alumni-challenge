@@ -1,9 +1,10 @@
 "use client";
 
-import { ArrowLeft, Ban, Flag, Gavel, MessageCircle, Pencil, RotateCcw, ShieldCheck, ShieldOff, UserCheck, UserMinus, UserPlus, UserX, X } from "lucide-react";
+import { ArrowLeft, Ban, Flag, Gavel, Pencil, RotateCcw, ShieldCheck, ShieldOff, UserCheck, UserMinus, UserPlus, UserX, X } from "lucide-react";
 import Link from "next/link";
 import { useParams, useSearchParams } from "next/navigation";
 import { Suspense, useState } from "react";
+import { MessageButton } from "@/components/messages/message-button";
 import {
   Alert, Avatar, Badge, Button, Card, Chip, ConfirmDialog, EmptyState, LinkButton, ReasonDialog, Skeleton, VerifiedMark, useToast,
 } from "@/components/ui";
@@ -113,7 +114,7 @@ function ProfileView() {
     relationship = (
       <>
         <Badge tone="ok">Connected</Badge>
-        <LinkButton href="/messages" variant="dark"><MessageCircle className="size-4" aria-hidden /> Message</LinkButton>
+        <MessageButton userId={p.user_id} variant="dark" />
         <Button variant="secondary" onClick={() => setDialog("remove")}><UserMinus className="size-4" aria-hidden /> Remove connection</Button>
       </>
     );

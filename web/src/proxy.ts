@@ -11,6 +11,8 @@ export function proxy(req: NextRequest) {
     const url = req.nextUrl.clone();
     url.pathname = "/login";
     url.search = "";
+    // The API ended this sign-in moments ago (see lib/server/auth): the sign-in page says so.
+    if (req.cookies.has("ac_signed_out")) url.searchParams.set("reason", "signed_out");
     url.searchParams.set("next", pathname + req.nextUrl.search);
     return NextResponse.redirect(url);
   }

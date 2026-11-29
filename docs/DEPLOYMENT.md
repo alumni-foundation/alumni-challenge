@@ -142,12 +142,13 @@ schema. Take a database backup (section 8) before any deploy that adds a migrati
 **API (the image's default command, nothing to set):**
 
 ```
-uvicorn app.main:app --host 0.0.0.0 --port 8000 --workers ${WEB_CONCURRENCY} --timeout-keep-alive 75 --no-access-log
+uvicorn app.main:app --host 0.0.0.0 --port 8000 --workers ${WEB_CONCURRENCY} --timeout-keep-alive 75 --timeout-graceful-shutdown 5 --no-access-log
 ```
 
 `--timeout-keep-alive 75` keeps idle connections open longer than any proxy or client waits, so a
 client never sends on a connection the server is closing (uvicorn's default of 5 s caused rare
-dropped requests under load).
+dropped requests under load). `--timeout-graceful-shutdown 5` ends open live-update streams
+after 5 seconds on a redeploy; without it the old container would wait for browsers to leave.
 
 Health check URL for the platform: `GET /health/live` (is the process alive). To decide
 whether to send traffic, use `GET /health/ready` (database reachable).
@@ -195,6 +196,10 @@ a migration must be undone, restore the pre-deploy backup (section 8) rather tha
 * The API already sends the right cache headers: public pictures (`/api/v1/files/<id>/content`
   for logos and posters) are cacheable for a year; private ones (avatars) are not shared-cacheable.
   A Cloudflare cache rule for that path is optional and **not yet tested**.
+* Live updates (the web app's `/api/events`) are one long reply per open tab. No proxy in front
+  of it may buffer or compress it: it is sent with `Cache-Control: no-cache, no-transform` and
+  `X-Accel-Buffering: no`, and a ping every 15 seconds keeps it under idle timeouts. Each open
+  stream uses one Redis connection. **Not yet tested** behind Cloudflare or Coolify's proxy.
 * Enable the managed WAF rules and a rate-limiting rule on `/api/v1/auth/*` as a second layer.
   **Not yet tested**; the app has its own limits on every write route regardless.
 

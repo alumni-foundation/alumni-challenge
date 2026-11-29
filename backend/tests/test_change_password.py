@@ -68,8 +68,6 @@ async def test_changing_the_password_signs_out_every_other_device(
 
     assert r.status_code == 200, r.text
     assert r.json()["sessions_revoked"] == 2
-    # Check the kept session first: replaying a revoked refresh token is treated as theft and
-    # signs the whole account out (existing behaviour), which would hide the result.
     assert await _refresh_status(client, this_device) == 200  # the one that made the change
     assert await _refresh_status(client, phone) == 401
     assert await _refresh_status(client, laptop) == 401
